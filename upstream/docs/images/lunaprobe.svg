@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="206" viewBox="0 0 1200 206" role="img" aria-labelledby="title">
+  <title id="title">LunaProbe</title>
+  <defs>
+    <clipPath id="frame"><rect width="1200" height="206" rx="24"/></clipPath>
+    <linearGradient id="sky" x1="0" x2="1" y1="0" y2=".35">
+      <stop stop-color="#101d45"/>
+      <stop offset=".45" stop-color="#071321"/>
+      <stop offset="1" stop-color="#04262e"/>
+    </linearGradient>
+    <radialGradient id="aura">
+      <stop stop-color="#44f8e1" stop-opacity=".38"/>
+      <stop offset="1" stop-color="#28bcee" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="stars" width="26" height="26" patternUnits="userSpaceOnUse">
+      <circle cx="13" cy="13" r=".82" fill="#8de1ff" fill-opacity=".22"/>
+    </pattern>
+    <linearGradient id="trace">
+      <stop stop-color="#6872ff"/>
+      <stop offset=".25" stop-color="#92c6ff"/>
+      <stop offset=".5" stop-color="#82caff" stop-opacity="0"/>
+      <stop offset=".72" stop-color="#70edfd"/>
+      <stop offset="1" stop-color="#43f6bd"/>
+    </linearGradient>
+    <g id="node">
+      <circle r="31" fill="url(#aura)"/>
+      <circle r="9" fill="none" stroke="#73eaff" stroke-opacity=".5"/>
+      <circle r="4" fill="#b3fffa"/>
+    </g>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="1200" height="206" fill="url(#sky)"/>
+    <rect width="1200" height="206" fill="url(#stars)"/>
+    <g transform="rotate(-9 600 103)" fill="none" stroke="url(#trace)">
+      <ellipse cx="600" cy="103" rx="740" ry="121" opacity=".16"/>
+      <ellipse cx="600" cy="103" rx="692" ry="105" opacity=".35"/>
+      <ellipse cx="600" cy="103" rx="634" ry="82" opacity=".5"/>
+      <ellipse cx="600" cy="103" rx="578" ry="69" opacity=".2"/>
+    </g>
+    <path d="M0 109H86l9-17 12 32 16-68 15 99 16-46h58l7-9 8 9h86m592 0h63l10-20 14 39 15-67 13 86 14-38h166" fill="none" stroke="url(#trace)" stroke-width="2.3" stroke-linejoin="round"/>
+    <use href="#node" x="267" y="109"/>
+    <use href="#node" x="1108" y="109"/>
+    <use href="#node" x="904" y="26"/>
+    <use href="#node" x="42" y="143"/>
+    <g transform="translate(337 45) scale(1.2)">
+      <defs>
+        <linearGradient id="night" x2=".8" y2="1">
+          <stop stop-color="#22245c"/>
+          <stop offset="1" stop-color="#0b102e"/>
+        </linearGradient>
+        <linearGradient id="moon" x1=".1" x2=".8" y2="1">
+          <stop stop-color="#e0f2ff"/>
+          <stop offset=".45" stop-color="#9498ff"/>
+          <stop offset="1" stop-color="#6366f1"/>
+        </linearGradient>
+        <linearGradient id="orbit">
+          <stop stop-color="#638eff"/>
+          <stop offset=".7" stop-color="#50ddff"/>
+          <stop offset="1" stop-color="#a6f6ff"/>
+        </linearGradient>
+      </defs>
+      <rect width="96" height="96" rx="23" fill="url(#night)"/>
+      <path fill="url(#moon)" d="M48 15a33 33 0 1 0 32 42A29 29 0 0 1 48 15Z"/>
+      <path fill="#bdefff" d="M61 17Q62 27 72 28Q62 29 61 39Q60 29 50 28Q60 27 61 17Z"/>
+      <path d="M14 58C-4 82 58 59 77 38" stroke="#13183d" stroke-width="9" stroke-linecap="round" fill="none"/>
+      <path d="M14 58C-4 82 58 59 77 38" stroke="url(#orbit)" stroke-width="4.5" stroke-linecap="round" fill="none"/>
+      <circle cx="77" cy="38" r="6.3" fill="#59e6ff"/>
+    </g>
+    <text x="469" y="133" font-family="Arial, Helvetica, sans-serif" font-weight="bold" font-size="83" letter-spacing="-3" fill="#f2f9ff">Luna<tspan fill="#4cf4ce">Probe</tspan></text>
+  </g>
+</svg>

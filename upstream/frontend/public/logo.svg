@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96" role="img" aria-label="LunaProbe">
+  <defs>
+    <linearGradient id="night" x2=".8" y2="1">
+      <stop stop-color="#22245c"/>
+      <stop offset="1" stop-color="#0b102e"/>
+    </linearGradient>
+    <linearGradient id="moon" x1=".1" x2=".8" y2="1">
+      <stop stop-color="#e0f2ff"/>
+      <stop offset=".45" stop-color="#9498ff"/>
+      <stop offset="1" stop-color="#6366f1"/>
+    </linearGradient>
+    <linearGradient id="orbit">
+      <stop stop-color="#638eff"/>
+      <stop offset=".7" stop-color="#50ddff"/>
+      <stop offset="1" stop-color="#a6f6ff"/>
+    </linearGradient>
+  </defs>
+  <rect width="96" height="96" rx="23" fill="url(#night)"/>
+  <path fill="url(#moon)" d="M48 15a33 33 0 1 0 32 42A29 29 0 0 1 48 15Z"/>
+  <path fill="#bdefff" d="M61 17Q62 27 72 28Q62 29 61 39Q60 29 50 28Q60 27 61 17Z"/>
+  <path d="M14 58C-4 82 58 59 77 38" stroke="#13183d" stroke-width="9" stroke-linecap="round" fill="none"/>
+  <path d="M14 58C-4 82 58 59 77 38" stroke="url(#orbit)" stroke-width="4.5" stroke-linecap="round" fill="none"/>
+  <circle cx="77" cy="38" r="6.3" fill="#59e6ff"/>
+</svg>

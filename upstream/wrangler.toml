@@ -1,0 +1,20 @@
+name = "sanyue-monitor"
+main = "backend/src/index.ts"
+compatibility_date = "2025-03-10"
+compatibility_flags = ["nodejs_compat"]
+
+minify = true # 生产环境压缩代码
+
+# 添加定时触发器，每分钟执行一次监控检查
+[triggers]
+crons = ["* * * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "${D1_DATABASE_NAME}" # 使用占位符
+database_id = "${D1_DATABASE_ID}" # 使用占位符
+
+[assets]
+binding = "ASSETS"
+directory = "frontend/dist"
+not_found_handling = "single-page-application"

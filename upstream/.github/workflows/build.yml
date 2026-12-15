@@ -1,0 +1,73 @@
+name: Build and release LunaProbe Agent
+
+on:
+  push:
+    tags: ['v*']
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        platform: [linux, darwin, windows]
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: agent/go.mod
+          cache-dependency-path: agent/go.sum
+      - name: Build Agent
+        working-directory: agent
+        env:
+          GOOS: ${{ matrix.platform }}
+          GOARCH: ${{ matrix.arch }}
+          CGO_ENABLED: '0'
+        run: |
+          version="dev-${GITHUB_SHA:0:7}"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            version="$GITHUB_REF_NAME"
+          fi
+          package="$(go list -m)/cmd/agent"
+          output="luna-agent-$GOOS-$GOARCH$(go env GOEXE)"
+          go build -trimpath -tags netgo,osusergo \
+            -ldflags="-s -w -X $package.Version=$version -X $package.GitCommit=${GITHUB_SHA:0:7} -X $package.BuildDate=$(date -u +%FT%TZ)" \
+            -o "../dist/$output" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: luna-agent-${{ matrix.platform }}-${{ matrix.arch }}
+          path: dist/luna-agent-*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish binaries and checksums
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          sha256sum luna-agent-* > SHA256SUMS
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" luna-agent-* SHA256SUMS --clobber
+          else
+            gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes luna-agent-* SHA256SUMS
+          fi
