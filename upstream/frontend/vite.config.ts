@@ -14,8 +14,8 @@ export default defineConfig({
       registerType: 'autoUpdate', // 自动更新 Service Worker
       injectRegister: 'auto', // 自动注入注册 Service Worker 的代码
       workbox: {
-        // 配置需要缓存的文件类型
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,webmanifest}']
+        // 国旗 SVG 按需加载，站点图标由 includeAssets 预缓存。
+        globPatterns: ['**/*.{js,css,html,ico,png,webmanifest}']
       },
       // 包含在 public 目录中的其他需要缓存的资源
       includeAssets: ['logo.svg', 'favicon.svg', 'apple-touch-icon.png'],

@@ -139,16 +139,23 @@ export async function createAgent(
   return result[0];
 }
 
-// 更新客户端信息
+const isOffline = inArray(agents.status, ["inactive", "offline"]);
+
 // 后台编辑和 Agent 上报各自只写入负责的列，避免上报覆盖手工位置。
+function buildAgentUpdate(id: number, changes: Partial<typeof agents.$inferInsert>) {
+  const now = new Date().toISOString();
+  // 连续心跳和资料修改不改变恢复时间。
+  const recoveredAt = changes.status === "active"
+    ? sql`CASE WHEN ${isOffline} THEN ${now} ELSE ${agents.status_changed_at} END`
+    : undefined;
+  return db.update(agents)
+    .set({ ...changes, updated_at: now, status_changed_at: recoveredAt })
+    .where(eq(agents.id, id));
+}
+
 export async function updateAgent(id: number, changes: Partial<typeof agents.$inferInsert>) {
   try {
-    // 确保 updateData 中不包含 id
-    const updatedAgent = await db
-      .update(agents)
-      .set({ ...changes, updated_at: new Date().toISOString() })
-      .where(eq(agents.id, id))
-      .returning();
+    const updatedAgent = await buildAgentUpdate(id, changes).returning();
     return updatedAgent[0];
   } catch (error) {
     console.error("更新客户端失败:", error);
@@ -199,7 +206,7 @@ export async function getAgentByToken(token: string) {
 export async function getActiveAgents() {
   const activeAgents = await db
     .select({
-      id: agents.id, name: agents.name, created_by: agents.created_by,
+      id: agents.id,
       updated_at: agents.updated_at, keepalive: agents.keepalive,
     })
     .from(agents)
@@ -210,17 +217,24 @@ export async function getActiveAgents() {
 // 设置客户端为离线状态
 export async function setAgentInactive(id: number, lastUpdate: string) {
   const [changed] = await db.update(agents)
-    .set({ status: "inactive" })
+    .set({ status: "inactive", status_changed_at: new Date().toISOString() })
     .where(and(eq(agents.id, id), eq(agents.status, "active"), eq(agents.updated_at, lastUpdate)))
     .returning({ id: agents.id });
   return Boolean(changed);
 }
 
-// 插入客户端资源指标
-export async function insertAgentMetrics(metrics: Metrics[]) {
-  return await db.batch(
-    metrics.map((metric) => db.insert(agentMetrics24h).values(metric))
-  );
+export async function recordAgentReport(
+  id: number,
+  info: Partial<typeof agents.$inferInsert>,
+  metrics: Metrics[]
+) {
+  // D1 batch 在同一事务内读取旧状态并写入心跳，只有第一份成功的上报能触发恢复通知。
+  const [previouslyOffline] = await db.batch([
+    db.select({ id: agents.id }).from(agents).where(and(eq(agents.id, id), isOffline)),
+    buildAgentUpdate(id, { ...info, status: "active" }),
+    ...metrics.map((metric) => db.insert(agentMetrics24h).values(metric)),
+  ]);
+  return { recovered: previouslyOffline.length > 0 };
 }
 
 function readableAgentMetrics(agentId: number, userId?: number) {

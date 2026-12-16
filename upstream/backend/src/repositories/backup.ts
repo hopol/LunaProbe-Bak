@@ -112,6 +112,12 @@ export async function validateSnapshot(db: D1Database, snapshot: Snapshot) {
     }
     agentFields.sort();
   }
+  // 0012 以前未记录上下线时间，不能用最后一次心跳代替。
+  if (agentFields && snapshot.data.agents && !agentFields.includes("status_changed_at")) {
+    agentFields.push("status_changed_at");
+    agentFields.sort();
+    for (const row of snapshot.data.agents) row.status_changed_at = null;
+  }
   // 0011 补齐部分旧库缺少的监控列，并为原有站点保留默认排序。
   const monitorFields = snapshot.columns.monitors;
   if (monitorFields && snapshot.data.monitors) {

@@ -1,4 +1,5 @@
-import { flag, locationOf, locationText } from "../lib/location";
+import { locationOf, locationText } from "../lib/location";
+import CountryFlag from "./CountryFlag";
 import { Link } from "react-router-dom";
 import type { ReactNode } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
@@ -269,7 +270,11 @@ export default function AgentStatusBar({
           {actions}
         </div>
         {(geo || agent.hostname || agent.ip_addresses) && <div className="mt-1.5 flex min-w-0 items-center gap-2 pl-9 text-xs text-muted-foreground">
-          {geo && <span className="truncate" title={locationText(geo, i18n.language)}>{flag(geo.country)} {locationText(geo, i18n.language)}</span>}
+          {geo && (
+            <span className="truncate" title={locationText(geo, i18n.language)}>
+              <CountryFlag code={geo.country} /> {locationText(geo, i18n.language)}
+            </span>
+          )}
           {!geo && <span className="max-w-[48%] truncate" title={agent.hostname || "--"}>
             {agent.hostname || "--"}
           </span>}

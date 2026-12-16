@@ -3,7 +3,8 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { LocateFixed, Maximize, Minimize, Minus, Pause, Play, Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { centralNode, globeScene, type GlobeNode } from "../lib/globe";
-import { locationOf, locationText, flag } from "../lib/location";
+import { locationOf, locationText } from "../lib/location";
+import CountryFlag from "./CountryFlag";
 import type { Agent } from "../types";
 
 interface ServerGlobeProps { agents: Agent[] }
@@ -18,7 +19,7 @@ function ServerGlobe({ agents }: ServerGlobeProps) {
   const choices = useMemo(() => nodes.map(node => ({
     value: String(node.id),
     label: node.name,
-    prefix: <span>{flag(node.country)}</span>,
+    prefix: <CountryFlag code={node.country} />,
     description: locationText(node, i18n.language),
   })), [nodes, i18n.language]);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -198,7 +199,7 @@ function ServerGlobe({ agents }: ServerGlobeProps) {
       )}
       {hover && (
         <div className="pointer-events-none absolute bottom-16 left-1/2 max-w-[85%] -translate-x-1/2 rounded-xl border border-white/20 bg-slate-950/90 px-4 py-2 text-center text-sm">
-          <div className="truncate font-semibold">{flag(hover.country)} {hover.name}</div>
+          <div className="truncate font-semibold"><CountryFlag code={hover.country} /> {hover.name}</div>
           <div className="truncate text-xs text-slate-300">{locationText(hover, i18n.language)}</div>
         </div>
       )}

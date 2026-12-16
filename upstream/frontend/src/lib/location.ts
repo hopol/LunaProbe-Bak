@@ -20,8 +20,3 @@ export function locationText(location: AgentLocation | null | undefined, languag
   if (!location) return "";
   return [countryName(location.country, language), location.city].filter(Boolean).join(" · ");
 }
-
-export function flag(code: string) {
-  if (!/^[A-Z]{2}$/.test(code)) return "";
-  return String.fromCodePoint(...Array.from(code, char => char.charCodeAt(0) + 127397));
-}

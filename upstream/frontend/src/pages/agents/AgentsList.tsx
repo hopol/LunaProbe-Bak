@@ -4,7 +4,8 @@ import { useAuth } from "@/providers/AuthProvider";
 import ResourceFilters from "@/components/ResourceFilters";
 import { ArrowDownWideNarrow, ChevronDown, Ellipsis, SquareTerminal } from "lucide-react";
 import { Link } from "react-router-dom";
-import { locationOf, locationText, flag } from "../../lib/location";
+import { locationOf, locationText } from "../../lib/location";
+import CountryFlag from "@/components/CountryFlag";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
@@ -395,7 +396,9 @@ export default function AgentsList() {
         {group.agents.map((agent, index) => (
           <TableRow key={agent.id}>
             <TableCell><Link className="font-medium hover:text-primary" to={`/agents/${agent.id}`}>{agent.name}</Link></TableCell>
-            <TableCell>{flag(locationOf(agent)?.country || "")} {locationText(locationOf(agent), i18n.language) || "—"}</TableCell>
+            <TableCell>
+              <CountryFlag code={locationOf(agent)?.country} /> {locationText(locationOf(agent), i18n.language) || "—"}
+            </TableCell>
             <TableCell>{agent.hostname || t("common.notFound")}</TableCell>
             <TableCell>{formatIpAddresses(agent.ip_addresses, t("common.notFound"))}</TableCell>
             <TableCell>

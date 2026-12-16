@@ -17,6 +17,7 @@ export interface AgentGeography {
 
 export interface Agent extends AgentGeography {
   id: number;
+  status_changed_at?: string | null;
   name: string;
   hostname?: string;
   ip_addresses?: string;

@@ -13,8 +13,8 @@ import { ArrowLeft, ListTree, Pause, Pencil, Play, Plus, RotateCw, Trash2 } from
 import { Button, Card } from "@/components/ui";
 import LoadingSpinner from "@/components/LoadingSpinner";
 import {
-  getAllMonitors, deleteMonitor, updateMonitor, getAllDailyStats, getMonitorChanges,
-  getMonitorStatusHistoryById, saveMonitorOrder, type MonitorChange,
+  getAllMonitors, deleteMonitor, updateMonitor, getAllDailyStats,
+  getMonitorStatusHistoryById, saveMonitorOrder,
 } from "@/api/monitors";
 import type { MonitorWithDailyStatsAndStatusHistory as Site } from "@/types/monitors";
 import MonitorCard from "@/components/MonitorCard";
@@ -31,7 +31,6 @@ export default function MonitorsList() {
   const selectedId = Number(params.get("site")) || 0;
   const [order, setOrder] = useState<SiteOrder>("default");
   const [sorting, setSorting] = useState(false);
-  const [changes, setChanges] = useState<MonitorChange[]>([]);
   const request = useRef<symbol | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -46,9 +45,8 @@ export default function MonitorsList() {
     request.current = current;
     setRefreshing(true);
     try {
-      const [sites, stats, events, history] = await Promise.all([
+      const [sites, stats, history] = await Promise.all([
         getAllMonitors(), getAllDailyStats(),
-        selectedId ? [] : getMonitorChanges(),
         selectedId ? getMonitorStatusHistoryById(selectedId) : null,
       ]);
       if (request.current !== current) return;
@@ -61,7 +59,6 @@ export default function MonitorsList() {
       }
       for (const stat of stats.dailyStats || []) byId.get(stat.monitor_id)?.dailyStats.push(stat);
       setMonitors([...byId.values()]);
-      setChanges(events);
       setError("");
     } catch (error) {
       if (request.current !== current) return;
@@ -163,7 +160,6 @@ export default function MonitorsList() {
   const visibleGroups = sorting ? groups : groups.map(group => ({
     ...group, sites: group.sites.filter(site => visible.has(site.id)),
   })).filter(group => group.sites.length);
-  const activities = changes.filter(change => visible.has(change.monitor_id)).slice(0, 10);
 
   // Daily aggregates are written for the previous UTC day. Leave missing days blank.
   const now = Date.now();
@@ -298,18 +294,6 @@ export default function MonitorsList() {
                   </div>
                 )}
               </Card>
-              {!sorting && visible.size > 0 && <Card className="gap-3 px-5">
-                <h2 className="font-semibold">{t("sites.activity")}</h2>
-                {activities.length === 0 && <p className="py-6 text-center text-sm text-muted-foreground">{t("sites.stable")}</p>}
-                {activities.map(item => (
-                  <button key={item.monitor_id} onClick={() => select(item.monitor_id)}
-                    className="flex flex-wrap items-center gap-3 text-sm hover:text-primary">
-                    <span className="mr-auto truncate">{visible.get(item.monitor_id)?.name}</span>
-                    <span>{t("monitors.status." + item.previous)} → {t("monitors.status." + item.status)}</span>
-                    <time className="text-xs text-muted-foreground">{new Date(item.timestamp).toLocaleString(i18n.language)}</time>
-                  </button>
-                ))}
-              </Card>}
             </section>
           )}
         </div>

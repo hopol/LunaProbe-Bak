@@ -140,7 +140,9 @@ agents.post("/status", async (c) => {
   const statusData = await c.req.json();
 
   try {
-    await updateAgentStatusService(statusData, requestLocation(c.req.raw));
+    await updateAgentStatusService(statusData, requestLocation(c.req.raw), (task) => {
+      c.executionCtx.waitUntil(task);
+    });
     return c.json(
       {
         success: true,

@@ -15,13 +15,11 @@ const agentTask = new Hono<{}>();
 
 interface AgentResult {
   id: number;
-  name: string;
   updated_at: string;
-  keepalive: string;
-  created_by: number; // 添加 created_by 以便获取 userId
+  keepalive: string | null;
 }
 
-export const checkAgentsStatus = async (c: any) => {
+export const checkAgentsStatus = async () => {
   try {
     const now = new Date();
     const activeAgents = await getActiveAgents();
@@ -35,8 +33,7 @@ export const checkAgentsStatus = async (c: any) => {
         // 读取后若收到新心跳，或已有另一任务发送离线通知，跳过。
         if (!await setAgentInactive(agent.id, agent.updated_at)) continue;
 
-        // 处理通知
-        await handleAgentOfflineNotification(c.env, agent.id, agent.name, agent.created_by);
+        await handleAgentStatusNotification(agent.id, "offline");
       }
     }
   } catch (error) {
@@ -44,86 +41,46 @@ export const checkAgentsStatus = async (c: any) => {
   }
 };
 
-/**
- * 处理客户端离线通知
- * @param env 环境变量
- * @param agentId 客户端ID
- * @param agentName 客户端名称
- * @param userId 用户ID
- */
-async function handleAgentOfflineNotification(
-  env: any,
+export async function handleAgentStatusNotification(
   agentId: number,
-  agentName: string,
-  userId: number
+  status: "online" | "offline"
 ) {
   try {
-    // 检查是否需要发送通知
-    const notificationCheck = await shouldSendNotification(
-      userId, // 修复: 传入 userId
+    const agent = await getAgentById(agentId);
+    if (!agent) return;
+
+    const previousStatus = status === "online" ? "offline" : "online";
+    const { shouldSend, channels } = await shouldSendNotification(
+      agent.created_by,
       "agent",
       agentId,
-      "online", // 上一个状态
-      "offline" // 当前状态
+      previousStatus,
+      status
     );
+    if (!shouldSend || channels.length === 0) return;
 
-    if (
-      !notificationCheck.shouldSend ||
-      notificationCheck.channels.length === 0
-    ) {
-      console.log(
-        `客户端 ${agentName} (ID: ${agentId}) 已离线，但不需要发送通知`
-      );
-      return;
-    }
-
-    console.log(`客户端 ${agentName} (ID: ${agentId}) 已离线，正在发送通知...`);
-
-    // 获取客户端完整信息
-    const agent = await getAgentById(agentId);
-    if (!agent) {
-      console.error(`找不到客户端数据 (ID: ${agentId})`);
-      return;
-    }
-
-    // 准备通知变量
+    const hostname = agent.hostname || "未知";
+    const ipAddresses = getFormattedIPAddresses(agent.ip_addresses);
+    const os = agent.os || "未知";
+    const lastSeen = new Date(agent.updated_at).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" });
     const variables = {
-      name: agentName,
-      status: "offline",
-      previous_status: "online", // 添加previous_status变量
+      name: agent.name,
+      status,
+      previous_status: previousStatus,
       time: new Date().toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" }),
-      hostname: agent.hostname || "未知",
-      ip_addresses: getFormattedIPAddresses(agent.ip_addresses),
-      os: agent.os || "未知",
-      error: "客户端连接超时",
-      details: `主机名: ${
-        agent.hostname || "未知"
-      }\nIP地址: ${getFormattedIPAddresses(
-        agent.ip_addresses
-      )}\n操作系统: ${agent.os || "未知"}\n最后连接时间: ${new Date(
-        agent.updated_at
-      ).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })}`,
+      hostname,
+      ip_addresses: ipAddresses,
+      os,
+      error: status === "offline" ? "客户端连接超时" : "无",
+      details: `主机名: ${hostname}\nIP地址: ${ipAddresses}\n操作系统: ${os}\n最后连接时间: ${lastSeen}`,
     };
 
-    // 发送通知
-    const notificationResult = await sendNotification(
-      "agent",
-      agentId,
-      variables,
-      notificationCheck.channels,
-      userId // 修复: 传入 userId
-    );
-
-    if (notificationResult.success) {
-      console.log(`客户端 ${agentName} (ID: ${agentId}) 离线通知发送成功`);
-    } else {
-      console.error(`客户端 ${agentName} (ID: ${agentId}) 离线通知发送失败`);
+    const result = await sendNotification("agent", agentId, variables, channels, agent.created_by);
+    if (!result.success) {
+      console.error(`客户端状态通知发送失败 (ID: ${agentId}, 状态: ${status})`);
     }
   } catch (error) {
-    console.error(
-      `处理客户端离线通知时出错 (${agentName}, ID: ${agentId}):`,
-      error
-    );
+    console.error(`处理客户端状态通知时出错 (ID: ${agentId}, 状态: ${status}):`, error);
   }
 }
 
@@ -283,10 +240,7 @@ export async function handleAgentThresholdNotification(
 // 在 Cloudflare Workers 中设置定时触发器
 export default {
   async scheduled(event: any, env: any, ctx: any) {
-    const c = { env };
-
-    // 默认执行监控检查任务
-    let result: any = await checkAgentsStatus(c);
+    await checkAgentsStatus();
     // 获取24小时前的时间
     const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
     const hour = new Date().getUTCHours();
@@ -297,8 +251,6 @@ export default {
       console.log("定时任务: 正在清理 metrics 24h 表数据...");
       await db.delete(agentMetrics24h).where(lt(agentMetrics24h.timestamp, yesterday));
     }
-
-    return result;
   },
   fetch: agentTask.fetch,
 };

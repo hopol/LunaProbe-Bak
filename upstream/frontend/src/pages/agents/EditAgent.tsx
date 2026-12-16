@@ -8,7 +8,8 @@ import { getAgent, updateAgent } from "../../api/agents";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import centers from "../../../../shared/countries.json";
-import { countryName, locationText, flag } from "../../lib/location";
+import { countryName, locationText } from "../../lib/location";
+import CountryFlag from "@/components/CountryFlag";
 import type { AgentLocation } from "../../types/agents";
 
 const EditAgent = () => {
@@ -42,7 +43,7 @@ const EditAgent = () => {
   const [geo, setGeo] = useState({ country: "", city: "", latitude: "", longitude: "" });
   const countries = React.useMemo(() => Object.keys(centers)
     .map(code => ({
-      value: code, label: countryName(code, i18n.language), detail: code, prefix: <span>{flag(code)}</span>,
+      value: code, label: countryName(code, i18n.language), detail: code, prefix: <CountryFlag code={code} />,
     }))
     .sort((a, b) => a.label.localeCompare(b.label, i18n.language)), [i18n.language]);
 

@@ -3,7 +3,7 @@ import { Bindings } from "../models/db";
 import type { Agent } from "../models/agent";
 import * as AgentRepository from "../repositories";
 import { generateToken, verifyToken } from "../utils/jwt";
-import { handleAgentThresholdNotification } from "../jobs/agent-task";
+import { handleAgentStatusNotification, handleAgentThresholdNotification } from "../jobs/agent-task";
 
 /**
  * 获取所有客户端
@@ -336,14 +336,11 @@ export async function registerAgentService(
   }
 }
 
-/**
- * 更新客户端状态
- * @param db 数据库连接
- * @param env 环境变量
- * @param status 客户端指标
- * @returns 更新结果
- */
-export async function updateAgentStatusService(status: any, location: AgentLocation | null = null) {
+export async function updateAgentStatusService(
+  status: any,
+  location: AgentLocation | null = null,
+  waitUntil?: (task: Promise<void>) => void
+) {
   try {
     const statusData = Array.isArray(status) ? status : [status];
     const report = {
@@ -353,7 +350,6 @@ export async function updateAgentStatusService(status: any, location: AgentLocat
       os: statusData[0]?.os,
       version: statusData[0]?.version,
       keepalive: statusData[0]?.keepalive,
-      status: "active",
     };
 
     if (!report.token) {
@@ -364,13 +360,6 @@ export async function updateAgentStatusService(status: any, location: AgentLocat
 
     if (!agent) throw new Error("客户端不存在");
     const { token, ...info } = report;
-    await AgentRepository.updateAgent(agent.id, {
-      ...info,
-      ip_addresses: JSON.stringify(info.ip_addresses),
-      ...(location ? { geo_auto: location } : {}),
-    });
-
-    // 插入 metric 信息
 
     const metrics = statusData.map((item) => ({
       agent_id: agent.id,
@@ -389,7 +378,17 @@ export async function updateAgentStatusService(status: any, location: AgentLocat
       network_metrics: JSON.stringify(item?.network || []),
     }));
 
-    await AgentRepository.insertAgentMetrics(metrics);
+    const { recovered } = await AgentRepository.recordAgentReport(agent.id, {
+      ...info,
+      ip_addresses: JSON.stringify(info.ip_addresses),
+      ...(location ? { geo_auto: location } : {}),
+    }, metrics);
+
+    if (recovered) {
+      const notification = handleAgentStatusNotification(agent.id, "online");
+      if (waitUntil) waitUntil(notification);
+      else await notification;
+    }
 
     // 取出 metrics中的最新一条数据用于通知
     const latestMetric = metrics[metrics.length - 1];
