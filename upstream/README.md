@@ -100,6 +100,8 @@ openssl rand -hex 32
 
 ## 致谢
 
+感谢 [LINUX DO](https://linux.do/u/marseventh/summary) 社区的朋友们一直以来的分享与交流。
+
 浏览器终端使用 [EdgeSSH](https://github.com/aozorae/EdgeSSH) 的 SSH 协议代码（[许可](./frontend/public/licenses/EdgeSSH.txt)）、[xterm.js](https://xtermjs.org/) 和 [JetBrains Mono](https://www.jetbrains.com/lp/mono/)（[许可](./frontend/public/licenses/Terminal-and-font.txt)）。地球数据来自 [Natural Earth](https://www.naturalearthdata.com/)，国旗图标来自 [flag-icons](https://github.com/lipis/flag-icons)（[许可](./frontend/public/licenses/flag-icons.txt)）。
 
 ## 许可证与二次开发声明

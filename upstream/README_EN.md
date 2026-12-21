@@ -100,6 +100,8 @@ Save Worker secrets and deployment settings separately. Backups exclude both, an
 
 ## Acknowledgements
 
+Thanks to our friends in the [LINUX DO](https://linux.do/u/marseventh/summary) community for always sharing their knowledge and ideas.
+
 The browser terminal uses SSH code adapted from [EdgeSSH](https://github.com/aozorae/EdgeSSH) ([licenses](./frontend/public/licenses/EdgeSSH.txt)), [xterm.js](https://xtermjs.org/) and [JetBrains Mono](https://www.jetbrains.com/lp/mono/) ([licenses](./frontend/public/licenses/Terminal-and-font.txt)). Map data comes from [Natural Earth](https://www.naturalearthdata.com/) and flags from [flag-icons](https://github.com/lipis/flag-icons) ([license](./frontend/public/licenses/flag-icons.txt)).
 
 ## License and attribution
