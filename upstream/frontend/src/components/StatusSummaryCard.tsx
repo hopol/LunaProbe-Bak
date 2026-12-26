@@ -13,10 +13,11 @@ interface StatusSummaryCardProps {
   healthyLabel: string;
   failedLabel: string;
   failed: number;
+  dueSoon?: number;
 }
 
 export default function StatusSummaryCard({
-  icon: Icon, title, path, addLabel, total, healthy, healthyLabel, failedLabel, failed,
+  icon: Icon, title, path, addLabel, total, healthy, healthyLabel, failedLabel, failed, dueSoon,
 }: StatusSummaryCardProps) {
   const { t } = useTranslation();
   const other = total - healthy - failed;
@@ -53,7 +54,14 @@ export default function StatusSummaryCard({
           ))}
         </dl>
       </div>
-      {other > 0 && <p className="text-xs text-muted-foreground">{t("dashboard.other", { count: other })}</p>}
+      {(other > 0 || !!dueSoon) && (
+        <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
+          {other > 0 && <span>{t("dashboard.other", { count: other })}</span>}
+          {!!dueSoon && <Link className="ml-auto hover:text-primary" to={path + "?renewal=soon"}>
+            {t("renewal.upcoming", { count: dueSoon })} ↗
+          </Link>}
+        </div>
+      )}
     </Card>
   );
 }

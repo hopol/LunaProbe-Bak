@@ -119,10 +119,6 @@
 }
 
 .app-main { width: 100%; max-width: 1480px; margin-inline: auto; }
-.app-main > .luna-loader, .app-main > div > .luna-loader, .settings-panel > .luna-loader {
-  display: grid;
-  min-height: 40dvh;
-}
 .luna-orbit { transform-origin: center; }
 @media (prefers-reduced-motion: no-preference) {
   .luna-orbit { animation: luna-orbit 1.4s linear infinite; }

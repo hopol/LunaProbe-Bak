@@ -6,7 +6,7 @@ import {
   Card, // 导入 Card
   Switch, // 导入 Switch
 } from "@/components/ui";
-import LoadingSpinner from "../../components/LoadingSpinner";
+import { PagePending } from "@/components/PageOutlet";
 import { getAllUsers, deleteUser } from "../../api/users";
 import { getAllSettings, updateAllowNewUserRegistration } from "../../api/settings"; // 导入 settings API
 import { User } from "../../types";
@@ -44,8 +44,8 @@ const UsersList = () => {
         setError(response.message || t("users.error.fetch"));
         toast.error(response.message || t("users.error.fetch"));
       }
-    } catch (err: any) {
-      const errorMessage = err.message || t("users.error.fetch");
+    } catch (err) {
+      const errorMessage = err instanceof Error && err.message || t("users.error.fetch");
       setError(errorMessage);
       toast.error(errorMessage);
     } finally {
@@ -82,8 +82,8 @@ const UsersList = () => {
         setError(response.message || t("users.error.delete"));
         toast.error(response.message || t("users.error.delete"));
       }
-    } catch (err: any) {
-      const errorMessage = err.message || t("users.error.delete");
+    } catch (err) {
+      const errorMessage = err instanceof Error && err.message || t("users.error.delete");
       setError(errorMessage);
       toast.error(errorMessage);
     }
@@ -105,6 +105,8 @@ const UsersList = () => {
         setAllowRegistration(!checked); // 失败时回滚状态
     }
   }
+
+  if (loading) return <PagePending />;
 
   return (
     <Box>
@@ -145,65 +147,58 @@ const UsersList = () => {
         </Text>
       )}
 
-      {loading ? (
-        <Flex justify="center" align="center" direction="column" gap="3" style={{ minHeight: "400px" }}>
-          <LoadingSpinner />
-          <Text color="gray">{t("common.loading")}</Text>
-        </Flex>
-      ) : (
-        <Table.Root variant="surface">
-          <Table.Header>
-            <Table.Row>
-              <Table.ColumnHeaderCell>ID</Table.ColumnHeaderCell>
-              <Table.ColumnHeaderCell>
-                {t("user.username")}
-              </Table.ColumnHeaderCell>
-              <Table.ColumnHeaderCell>{t("user.email")}</Table.ColumnHeaderCell>
-              <Table.ColumnHeaderCell>{t("user.role")}</Table.ColumnHeaderCell>
-              <Table.ColumnHeaderCell>
-                {t("common.actions")}
-              </Table.ColumnHeaderCell>
-            </Table.Row>
-          </Table.Header>
+      <Table.Root variant="surface">
+        <Table.Header>
+          <Table.Row>
+            <Table.ColumnHeaderCell>ID</Table.ColumnHeaderCell>
+            <Table.ColumnHeaderCell>
+              {t("user.username")}
+            </Table.ColumnHeaderCell>
+            <Table.ColumnHeaderCell>{t("user.email")}</Table.ColumnHeaderCell>
+            <Table.ColumnHeaderCell>{t("user.role")}</Table.ColumnHeaderCell>
+            <Table.ColumnHeaderCell>
+              {t("common.actions")}
+            </Table.ColumnHeaderCell>
+          </Table.Row>
+        </Table.Header>
 
-          <Table.Body>
-            {users.length === 0 ? (
-              <Table.Row>
-                <Table.Cell colSpan={5}>
-                  <Text align="center">{t("users.noUsers")}</Text>
+        <Table.Body>
+          {users.length === 0 ? (
+            <Table.Row>
+              <Table.Cell colSpan={5}>
+                <Text align="center">{t("users.noUsers")}</Text>
+              </Table.Cell>
+            </Table.Row>
+          ) : (
+            users.map((user) => (
+              <Table.Row key={user.id}>
+                <Table.Cell>{user.id}</Table.Cell>
+                <Table.Cell>{user.username}</Table.Cell>
+                <Table.Cell>{user.email || "-"}</Table.Cell>
+                <Table.Cell>{user.role}</Table.Cell>
+                <Table.Cell>
+                  <Flex gap="2">
+                    <Button
+                      variant="secondary"
+                      onClick={() => navigate(`/settings/users/${user.id}`)}
+                    >
+                      {t("common.edit")}
+                    </Button>
+                    {user.role !== "admin" && (
+                      <DeleteDialog
+                        description={t("users.deleteConfirm", { username: user.username })}
+                        onConfirm={() => handleDelete(user.id)}
+                      >
+                        <Button variant="secondary">{t("common.delete")}</Button>
+                      </DeleteDialog>
+                    )}
+                  </Flex>
                 </Table.Cell>
               </Table.Row>
-            ) : (
-              users.map((user) => (
-                <Table.Row key={user.id}>
-                  <Table.Cell>{user.id}</Table.Cell>
-                  <Table.Cell>{user.username}</Table.Cell>
-                  <Table.Cell>{user.email || "-"}</Table.Cell>
-                  <Table.Cell>{user.role}</Table.Cell>
-                  <Table.Cell>
-                    <Flex gap="2">
-                      <Button
-                        variant="secondary"
-                        onClick={() => navigate(`/settings/users/${user.id}`)}
-                      >
-                        {t("common.edit")}
-                      </Button>
-                      {user.role !== "admin" && (
-                        <DeleteDialog
-                          description={t("users.deleteConfirm", { username: user.username })}
-                          onConfirm={() => handleDelete(user.id)}
-                        >
-                          <Button variant="secondary">{t("common.delete")}</Button>
-                        </DeleteDialog>
-                      )}
-                    </Flex>
-                  </Table.Cell>
-                </Table.Row>
-              ))
-            )}
-          </Table.Body>
-        </Table.Root>
-      )}
+            ))
+          )}
+        </Table.Body>
+      </Table.Root>
     </Box>
   );
 };

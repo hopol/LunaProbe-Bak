@@ -7,7 +7,7 @@ interface LoadingSpinnerProps {
 export default function LoadingSpinner({ size = 48 }: LoadingSpinnerProps) {
   const { t } = useTranslation();
   return (
-    <span role="status" className="luna-loader inline-grid shrink-0 place-items-center text-primary">
+    <span role="status" aria-label={t("common.loading")} className="luna-loader inline-grid shrink-0 place-items-center text-primary">
       <svg aria-hidden="true" width={size} height={size} viewBox="0 0 48 48" fill="none">
         <circle cx="24" cy="24" r="20" stroke="currentColor" strokeDasharray="1 4" strokeLinecap="round" opacity=".35" />
         <path fill="currentColor" d="M25 13a11 11 0 1 0 10 15 10 10 0 0 1-10-15Z" />
@@ -18,7 +18,6 @@ export default function LoadingSpinner({ size = 48 }: LoadingSpinnerProps) {
           <circle cx="24" cy="4" r="2.2" fill="currentColor" />
         </g>
       </svg>
-      <span className="sr-only">{t("common.loading")}</span>
     </span>
   );
 }

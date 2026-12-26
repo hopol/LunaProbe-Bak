@@ -1,3 +1,4 @@
+import type { NotificationOverride } from "../../../shared/notifications";
 import api from "./client";
 import type { MonitorStatusHistory } from "../types/monitors";
 import {
@@ -61,7 +62,7 @@ export const createMonitor = async (
 // 更新监控
 export const updateMonitor = async (
   id: number,
-  data: UpdateMonitorRequest
+  data: UpdateMonitorRequest & { notification?: NotificationOverride }
 ): Promise<MonitorResponse> => {
   const response = await api.put<MonitorResponse>(`/api/monitors/${id}`, data);
   return response.data;

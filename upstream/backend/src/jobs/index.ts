@@ -1,6 +1,7 @@
 // 导出所有定时任务
 import monitorTask from "./monitor-task";
 import agentTask from "./agent-task";
+import { checkRenewals } from "./renewal-task";
 import { db } from "../config";
 import * as schema from "../db/schema";
 import { lt } from "drizzle-orm";
@@ -9,8 +10,14 @@ import { lt } from "drizzle-orm";
 export const runScheduledTasks = async (event: any, env: any, ctx: any) => {
   try {
     // 避免慢站点的超时与重试推迟主机离线检测。
-    await Promise.all([monitorTask.scheduled(event), agentTask.scheduled(event, env, ctx)]);
     const now = new Date(event.scheduledTime ?? Date.now());
+    await Promise.all([
+      monitorTask.scheduled(event),
+      agentTask.scheduled(event, env, ctx),
+      now.getUTCMinutes() % 5 === 0
+        ? checkRenewals(now.getTime()).catch(error => console.error("到期提醒任务失败", error))
+        : undefined,
+    ]);
     const dayOfMonth = now.getDate();
     const hour = now.getHours();
     const minute = now.getMinutes();

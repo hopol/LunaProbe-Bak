@@ -2,6 +2,7 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
+    <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
     <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
@@ -11,7 +12,52 @@
     <title>LunaProbe · 月探</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <template id="startup-fallback">
+        <div class="px-4 pt-[35vh] text-center">
+          <strong>LunaProbe</strong>
+          <p class="my-4"></p>
+          <button type="button" class="cursor-pointer rounded-lg bg-primary px-5 py-2.5 text-primary-foreground"></button>
+        </div>
+      </template>
+    </div>
+    <script>
+      // 入口模块或静态依赖加载失败时，React 错误边界尚未挂载。
+      window.addEventListener("error", event => {
+        const template = document.getElementById("startup-fallback");
+        if (!template || event.target !== document.querySelector('script[type="module"][src]')) return;
+        const panel = template.content.firstElementChild;
+        const message = panel.querySelector("p");
+        const button = panel.querySelector("button");
+        let english = navigator.language.startsWith("en");
+        let retrying = false;
+        try {
+          const theme = localStorage.getItem("theme-preference");
+          const dark = theme === "dark" || (theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+          document.documentElement.classList.toggle("dark", dark);
+          english = (localStorage.getItem("i18nextLng") || navigator.language).startsWith("en");
+          const key = "luna:preload-retry";
+          if (navigator.onLine && Date.now() - Number(sessionStorage.getItem(key)) >= 60000) {
+            sessionStorage.setItem(key, String(Date.now()));
+            retrying = true;
+          }
+        } catch {
+          // 存储不可用时保留手动重试，避免无限刷新。
+        }
+        if (retrying) {
+          panel.setAttribute("role", "status");
+          message.textContent = english ? "Reloading…" : "正在重新加载…";
+          button.remove();
+          setTimeout(() => location.reload(), 800);
+        } else {
+          panel.setAttribute("role", "alert");
+          message.textContent = english ? "Page could not load. Check your connection." : "页面加载失败，请检查网络连接。";
+          button.textContent = english ? "Retry" : "重试";
+          button.onclick = () => location.reload();
+        }
+        template.replaceWith(panel);
+      }, true);
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

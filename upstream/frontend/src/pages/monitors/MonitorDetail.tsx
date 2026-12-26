@@ -3,7 +3,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { Box, Flex, Heading, Text, Grid, Container } from "@radix-ui/themes";
 import { Button, Card, Badge } from "@/components/ui";
-import LoadingSpinner from "../../components/LoadingSpinner";
+import { PagePending } from "@/components/PageOutlet";
 import {
   ArrowLeftIcon,
   Pencil1Icon,
@@ -123,16 +123,7 @@ const MonitorDetail = () => {
   };
 
   // 加载中显示
-  if (loading) {
-    return (
-      <Box className="monitor-detail" p="4">
-        <Flex justify="center" align="center" direction="column" gap="3" style={{ minHeight: "400px" }}>
-          <LoadingSpinner />
-          <Text color="gray">{t("common.loading")}</Text>
-        </Flex>
-      </Box>
-    );
-  }
+  if (loading) return <PagePending />;
 
   // 错误显示
   if (error || !monitor) {

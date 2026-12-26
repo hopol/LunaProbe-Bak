@@ -1,4 +1,5 @@
 import StatusHeatmap from "../components/StatusHeatmap";
+import { billingClock, matchesRenewal } from "@/lib/renewal";
 import ServerGlobe from "../components/ServerGlobe";
 import { useCallback, useEffect, useState } from "react";
 import { Globe, RefreshCw, Server } from "lucide-react";
@@ -6,7 +7,7 @@ import { useTranslation } from "react-i18next";
 import { getDashboardData } from "../api/dashboard";
 import { getMonitorChanges, type MonitorChange } from "../api/monitors";
 import StatusSummaryCard from "../components/StatusSummaryCard";
-import LoadingSpinner from "../components/LoadingSpinner";
+import { PagePending } from "@/components/PageOutlet";
 import { Button } from "../components/ui";
 
 export default function Dashboard() {
@@ -55,6 +56,8 @@ export default function Dashboard() {
     };
   }, [refresh]);
 
+  if (!data && loading) return <PagePending />;
+
   const siteChanges = new Map(changes.map(change => [change.monitor_id, change]));
   const websites = (data?.monitors ?? []).map(item => {
     const paused = item.active === 0;
@@ -67,6 +70,8 @@ export default function Dashboard() {
       label: paused ? "sites.paused" : good ? "monitors.status.up" : bad ? "monitors.status.down" : "monitor.status.pending",
     };
   });
+  const { today } = billingClock();
+  const dueSoon = data?.agents.filter(host => matchesRenewal(host.renewal, "soon", today)).length;
   const servers = (data?.agents ?? []).map(item => {
     const good = ["online", "active"].includes(item.status);
     const bad = ["offline", "inactive"].includes(item.status);
@@ -94,7 +99,6 @@ export default function Dashboard() {
         </div>
       </div>
       {error && <p role="alert" className="mb-4 text-sm text-destructive">{t("dashboard.failed")}</p>}
-      {!data && loading && <LoadingSpinner />}
       {data && (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(395px,0.8fr)_1.2fr]">
           <StatusSummaryCard
@@ -113,6 +117,7 @@ export default function Dashboard() {
             icon={Server}
             title={t("navbar.agentMonitors")}
             path="/agents"
+            dueSoon={dueSoon}
             addLabel={t("agents.create")}
             total={data.agents.length}
             healthyLabel={t("agent.status.online")}

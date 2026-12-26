@@ -2,8 +2,12 @@ import GroupPicker from "@/components/GroupPicker";
 import DeleteDialog from "@/components/DeleteDialog";
 import { useAuth } from "@/providers/AuthProvider";
 import ResourceFilters from "@/components/ResourceFilters";
-import { ArrowDownWideNarrow, ChevronDown, Ellipsis, SquareTerminal } from "lucide-react";
-import { Link } from "react-router-dom";
+import { ArrowDownWideNarrow, CalendarDays, CalendarPlus, ChevronDown, Ellipsis, SquareTerminal } from "lucide-react";
+import { Link, useSearchParams } from "react-router-dom";
+import { billingClock, matchesRenewal, renewalSummary } from "@/lib/renewal";
+import RenewalLine from "@/components/RenewalLine";
+import RenewalOverview from "./RenewalOverview";
+import ExtendDialog from "./ExtendDialog";
 import { locationOf, locationText } from "../../lib/location";
 import CountryFlag from "@/components/CountryFlag";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -49,7 +53,7 @@ import {
   TabsList,
   TabsTrigger,
 } from "@/components/ui";
-import LoadingSpinner from "../../components/LoadingSpinner";
+import { PagePending } from "@/components/PageOutlet";
 import AgentStatusBar from "../../components/AgentStatusBar";
 import {
   deleteAgent,
@@ -129,20 +133,41 @@ export default function AgentsList() {
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
   const [order, setOrder] = useState("default");
+  const [extending, setExtending] = useState<AgentWithLatestMetrics | null>(null);
+  const [params, setParams] = useSearchParams();
+  const filterOptions = ["all", "soon", "expired", "auto", "unset"];
+  const renewalFilter = filterOptions.find(value => params.get("renewal") === value) ?? "all";
+  const hasRenewals = agents.some(agent => agent.renewal);
+  const { today } = billingClock();
+  const summary = useMemo(() => renewalSummary(agents, today), [agents, today]);
+  const filtered = renewalFilter !== "all";
+  const showRenewalOptions = hasRenewals || filtered;
+  const sortLabel = t("filters." + order);
   const [collapsed, setCollapsed] = useState<Set<string | null>>(new Set());
   const [refreshing, setRefreshing] = useState(false);
   const search = query.trim().toLowerCase();
 
+  function changeRenewalFilter(value: string) {
+    const next = new URLSearchParams(params);
+    if (value === "all") next.delete("renewal");
+    else next.set("renewal", value);
+    setParams(next, { replace: true });
+    setCollapsed(new Set());
+  }
+
   const matches = useMemo(() => {
-    if (!search) return agents;
+    if (!search && renewalFilter === "all") return agents;
     return agents.filter(agent => {
+      if (!matchesRenewal(agent.renewal, renewalFilter, today)) return false;
+      if (!search) return true;
       const geo = locationOf(agent);
       return [
+        agent.renewal?.provider,
         agent.name, agent.hostname, agent.group_name, agent.ip_addresses, agent.geo_auto?.ip,
         geo?.country, locationText(geo, i18n.language), agent.os, agent.metrics?.cpu_model,
       ].some(value => value?.toLowerCase().includes(search));
     });
-  }, [agents, search, i18n.language]);
+  }, [agents, search, i18n.language, renewalFilter, today]);
 
   const filters = [
     { value: "all", label: t("dashboard.all") },
@@ -160,6 +185,14 @@ export default function AgentsList() {
     const included = new Set(matches.filter(agent => status === "all" || agentState(agent) === status));
     return groupedAgents.map(group => {
       const items = group.agents.filter(agent => included.has(agent));
+      if (order === "dueAsc" || order === "dueDesc") {
+        items.sort((a, b) => {
+          const left = a.renewal?.due;
+          const right = b.renewal?.due;
+          if (!left || !right) return Number(!!right) - Number(!!left);
+          return order === "dueAsc" ? left.localeCompare(right) : right.localeCompare(left);
+        });
+      }
       if (order === "name") items.sort((a, b) => a.name.localeCompare(b.name, i18n.language, { numeric: true }));
       if (order === "cpu" || order === "memory") {
         const metric = order === "cpu" ? "cpu_usage" : "memory_usage_rate";
@@ -354,6 +387,9 @@ export default function AgentsList() {
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           <DropdownMenuItem onSelect={() => navigate(`/agents/${agent.id}`)}><InfoCircledIcon />{t("agent.details")}</DropdownMenuItem>
+          {agent.renewal?.due && (
+            <DropdownMenuItem onSelect={() => setExtending(agent)}><CalendarPlus />{t("renewal.extend")}</DropdownMenuItem>
+          )}
           <DropdownMenuItem disabled={savingLayout} onSelect={() => openGroupDialog(agent)}><LayersIcon />{t("agents.group.assign")}</DropdownMenuItem>
           <DropdownMenuItem onSelect={() => navigate(`/agents/edit/${agent.id}?from=list`)}><Pencil1Icon />{t("agent.edit")}</DropdownMenuItem>
           <DropdownMenuItem variant="destructive" onSelect={() => {
@@ -387,6 +423,7 @@ export default function AgentsList() {
           <TableCell>{t("agents.table.host")}</TableCell>
           <TableCell>{t("agents.table.ip")}</TableCell>
           <TableCell>{t("agents.table.status")}</TableCell>
+          {hasRenewals && <TableCell>{t("renewal.due")}</TableCell>}
           <TableCell>{t("agents.table.os")}</TableCell>
           <TableCell>{t("agents.table.version")}</TableCell>
           <TableCell>{t("agents.table.actions")}</TableCell>
@@ -406,6 +443,7 @@ export default function AgentsList() {
                 {t("agent.status." + agentState(agent))}
               </Badge>
             </TableCell>
+            {hasRenewals && <TableCell>{agent.renewal ? <RenewalLine info={agent.renewal} /> : "—"}</TableCell>}
             <TableCell>{agent.os || t("common.notFound")}</TableCell>
             <TableCell>{agent.version || t("common.notFound")}</TableCell>
             <TableCell>
@@ -417,14 +455,7 @@ export default function AgentsList() {
     </Table></div>
   );
 
-  if (loading) {
-    return (
-      <Flex justify="center" align="center" p="4" direction="column" gap="3" className="min-h-[400px]">
-        <LoadingSpinner />
-        <Text color="gray">{t("common.loading")}</Text>
-      </Flex>
-    );
-  }
+  if (loading) return <PagePending />;
 
   if (error) {
     return (
@@ -437,13 +468,63 @@ export default function AgentsList() {
     );
   }
 
+  const sortMenu = (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button type="button" className="flex min-h-9 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:text-primary aria-pressed:text-primary"
+          aria-pressed={order !== "default"} aria-label={t("filters.order") + ": " + sortLabel} title={t("filters.order")}>
+          <ArrowDownWideNarrow size={15} className="shrink-0" />
+          <span className="hidden min-[360px]:inline min-[520px]:hidden">{t("filters.sortShort")}</span>
+          <span className="hidden truncate min-[520px]:inline">{sortLabel}</span>
+          <ChevronDown size={12} className="hidden shrink-0 min-[520px]:inline" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuRadioGroup value={order} onValueChange={setOrder} aria-label={t("filters.order")}>
+          {["default", "name", "cpu", "memory", ...(hasRenewals ? ["dueAsc", "dueDesc"] : [])].map(value => (
+            <DropdownMenuRadioItem key={value} value={value}>{t("filters." + value)}</DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+
+  const renewalToolbar = showRenewalOptions && (
+    <div className="ml-auto flex w-full items-center justify-between gap-1.5 text-xs text-muted-foreground sm:w-auto sm:gap-2">
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button type="button" aria-label={t("renewal.filter") + ": " + t("renewal." + renewalFilter)}
+            aria-pressed={filtered}
+            className="flex min-h-9 min-w-0 items-center gap-1.5 rounded-md px-1.5 transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:text-primary aria-pressed:text-primary">
+            <CalendarDays size={15} className="shrink-0" />
+            <span className="truncate">{t(filtered ? "renewal." + renewalFilter : "renewal.filter")}</span>
+            <ChevronDown size={12} className="shrink-0" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start">
+          <DropdownMenuRadioGroup value={renewalFilter} onValueChange={changeRenewalFilter} aria-label={t("renewal.filter")}>
+            {filterOptions.map(value => (
+              <DropdownMenuRadioItem key={value} value={value}>{t("renewal." + value)}</DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {summary.costs.size > 0 && <>
+        <span className="h-3.5 w-px shrink-0 bg-border" />
+        <RenewalOverview summary={summary} />
+      </>}
+      <span className="h-3.5 w-px shrink-0 bg-border" />
+      {sortMenu}
+    </div>
+  );
+
   return (
     <Container size="4">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <Heading size="6">{t("agents.pageTitle")}</Heading>
-        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 sm:mb-4">
+        <Heading size={{ initial: "4", sm: "6" }}>{t("agents.pageTitle")}</Heading>
+        <div className="ml-auto flex max-w-full flex-wrap items-center gap-0.5 sm:gap-2">
           <Tabs value={viewMode} onValueChange={value => setViewMode(value === "card" ? "card" : "table")}>
-            <TabsList>
+            <TabsList className="max-sm:gap-0 max-sm:p-0.5 max-sm:[&>button]:size-8 max-sm:[&>button]:px-0">
               <TabsTrigger value="card" title={t("agents.cardView")} aria-label={t("agents.cardView")}>
                 <ViewGridIcon />
               </TabsTrigger>
@@ -452,18 +533,20 @@ export default function AgentsList() {
               </TabsTrigger>
             </TabsList>
           </Tabs>
-          <Button variant={sortMode ? "default" : "secondary"} aria-pressed={sortMode}
+          <Button variant={sortMode ? "default" : "ghost"} size={sortMode ? "sm" : "icon"} aria-pressed={sortMode}
+            className={sortMode ? "max-sm:px-2" : "max-sm:size-8"}
             aria-label={t(sortMode ? "agents.sort.finish" : "agents.sort.enable")}
             title={t(sortMode ? "agents.sort.finish" : "agents.sort.enable")}
             onClick={() => setSortMode(!sortMode)} disabled={savingLayout || agents.length < 2}>
-            <DragHandleDots2Icon /><span className="hidden sm:inline">{t(sortMode ? "agents.sort.finish" : "agents.sort.enable")}</span>
+            <DragHandleDots2Icon />{sortMode && t("agents.sort.finish")}
           </Button>
-          <Button variant="secondary" size="icon" title={t("common.refresh")} aria-label={t("common.refresh")}
+          <Button className="max-sm:size-8" variant="ghost" size="icon" title={t("common.refresh")} aria-label={t("common.refresh")}
             onClick={() => void fetchAgents(false)} disabled={savingLayout || refreshing}>
             <ReloadIcon className={refreshing ? "animate-spin" : ""} />
           </Button>
-          <Button className="ml-auto" onClick={() => navigate("/agents/create")} aria-label={t("agents.create")}>
-            <PlusIcon /><span className="hidden min-[360px]:inline">{t("agents.create")}</span>
+          <Button className="ml-1 max-sm:size-8 max-sm:px-0" onClick={() => navigate("/agents/create")}
+            aria-label={t("agents.create")} title={t("agents.create")}>
+            <PlusIcon /><span className="hidden sm:inline">{t("agents.create")}</span>
           </Button>
         </div>
       </div>
@@ -474,23 +557,8 @@ export default function AgentsList() {
         }} query={query} onQueryChange={value => {
           setQuery(value);
           setCollapsed(new Set());
-        }} placeholder={t("filters.hosts")}>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant={order === "default" ? "secondary" : "default"}
-                aria-label={t("filters.order") + ": " + t("filters." + order)} title={t("filters.order")}>
-                <ArrowDownWideNarrow />
-                <span className={order === "default" ? "hidden lg:inline" : "hidden sm:inline"}>{t("filters." + order)}</span>
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuRadioGroup value={order} onValueChange={setOrder}>
-                {["default", "name", "cpu", "memory"].map(value => (
-                  <DropdownMenuRadioItem key={value} value={value}>{t("filters." + value)}</DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
+        }} placeholder={t("filters.hosts")} toolbar={renewalToolbar}>
+          {!showRenewalOptions && sortMenu}
         </ResourceFilters>
       )}
 
@@ -511,7 +579,7 @@ export default function AgentsList() {
         ) : visibleGroups.length === 0 ? (
           <Card className="items-center gap-3 py-12 text-sm text-muted-foreground">
             {t("nav.none")}
-            <Button variant="outline" size="sm" onClick={() => { setStatus("all"); setQuery(""); }}>
+            <Button variant="outline" size="sm" onClick={() => { setStatus("all"); setQuery(""); changeRenewalFilter("all"); }}>
               {t("filters.reset")}
             </Button>
           </Card>
@@ -536,6 +604,13 @@ export default function AgentsList() {
         )}
       </Box>
 
+      {extending?.renewal?.due && (
+        <ExtendDialog id={extending.id} name={extending.name} previous={extending.renewal.due}
+          months={extending.renewal.months} onClose={refresh => {
+            setExtending(null);
+            if (refresh) void fetchAgents(false);
+          }} />
+      )}
       <Dialog open={groupDialogOpen} onOpenChange={setGroupDialogOpen}>
         <DialogContent className="grid-cols-1" aria-describedby={undefined}>
           <DialogTitle>{t("agents.group.dialogTitle")}</DialogTitle>

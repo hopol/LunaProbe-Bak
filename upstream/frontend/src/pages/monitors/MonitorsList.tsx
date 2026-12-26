@@ -11,7 +11,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, ListTree, Pause, Pencil, Play, Plus, RotateCw, Trash2 } from "lucide-react";
 import { Button, Card } from "@/components/ui";
-import LoadingSpinner from "@/components/LoadingSpinner";
+import { PagePending } from "@/components/PageOutlet";
 import {
   getAllMonitors, deleteMonitor, updateMonitor, getAllDailyStats,
   getMonitorStatusHistoryById, saveMonitorOrder,
@@ -140,7 +140,7 @@ export default function MonitorsList() {
     }
   }
 
-  if (loading) return <LoadingSpinner />;
+  if (loading) return <PagePending />;
 
   const search = query.trim().toLowerCase();
   const matches = monitors.filter(site =>

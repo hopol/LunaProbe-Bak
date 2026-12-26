@@ -1,4 +1,8 @@
+import { migrateNotificationTemplates } from "../db/migrateNotificationTemplates";
 import { automaticLocation, manualLocation } from "../utils/location";
+import { renewalSchema, reminderSchema } from "../models/renewal";
+import { subscriptionSchema } from "../models/subscription";
+import { subscriptionTemplate } from "../../../shared/subscriptions";
 import { getTableName } from "drizzle-orm";
 import * as schema from "../db/schema";
 import type { D1Database } from "../models/db";
@@ -9,6 +13,7 @@ const core = [
   schema.statusPageConfig, schema.statusPageAgents, schema.statusPageMonitors,
   schema.notificationChannels, schema.notificationTemplates,
   schema.notificationSettings, schema.monitorDailyStats,
+  schema.renewalDeliveries, schema.subscriptions, schema.subscriptionPayments, schema.subscriptionDeliveries,
 ].map((table) => getTableName(table));
 
 export const history = [
@@ -97,6 +102,26 @@ function checkRows(rows: Row[], fields: string[]) {
 
 export async function validateSnapshot(db: D1Database, snapshot: Snapshot) {
   const columns = await readColumns(db);
+  // 旧快照按自己的列清单校验和插入。缺失的标记在还原事务内与 0016 同步回填。
+  if (snapshot.columns.notification_templates && !snapshot.columns.notification_templates.includes("is_custom")) {
+    columns.notification_templates = columns.notification_templates.filter(field => field !== "is_custom");
+  }
+  const subscriptionTables = ["subscriptions", "subscription_payments", "subscription_deliveries"];
+  if (subscriptionTables.every(name => !snapshot.data[name] && !snapshot.columns[name])) {
+    for (const name of subscriptionTables) {
+      snapshot.columns[name] = columns[name];
+      snapshot.data[name] = [];
+    }
+  }
+  // 0013 以前的备份没有续费资料和提醒记录。
+  if (snapshot.columns.agents && !snapshot.columns.agents.includes("renewal") &&
+      snapshot.data.agents && !snapshot.data.renewal_deliveries) {
+    snapshot.columns.agents.push("renewal");
+    snapshot.columns.agents.sort();
+    for (const row of snapshot.data.agents) row.renewal = null;
+    snapshot.columns.renewal_deliveries = columns.renewal_deliveries;
+    snapshot.data.renewal_deliveries = [];
+  }
   if (Object.keys(snapshot.data).length !== core.length ||
       Object.keys(snapshot.history).length !== history.length ||
       Object.keys(snapshot.columns).length !== tables.length) {
@@ -137,6 +162,10 @@ export async function validateSnapshot(db: D1Database, snapshot: Snapshot) {
     if (!snapshot.data[name]) throw new InvalidBackup("缺少数据表");
     checkRows(snapshot.data[name], columns[name]);
   }
+  if (columns.notification_templates.includes("is_custom") &&
+      snapshot.data.notification_templates.some(row => row.is_custom !== 0 && row.is_custom !== 1)) {
+    throw new InvalidBackup("通知模板自定义标记无效");
+  }
   for (const name of history) {
     const bounds = snapshot.history[name];
     if (!bounds || bounds.count > bounds.end || (bounds.count === 0 && bounds.end !== 0) ||
@@ -151,6 +180,19 @@ export async function validateSnapshot(db: D1Database, snapshot: Snapshot) {
     } catch {
       throw new InvalidBackup("主机位置数据无效");
     }
+  }
+  try {
+    for (const row of snapshot.data.subscriptions) {
+      subscriptionSchema.parse({ ...row, enabled: !!row.enabled, auto: !!row.auto, details: JSON.parse(String(row.details)) });
+    }
+    for (const row of snapshot.data.agents) {
+      if (row.renewal !== null) renewalSchema.parse(JSON.parse(String(row.renewal)));
+    }
+    for (const row of snapshot.data.notification_settings) {
+      if (row.renewal_reminder !== null) reminderSchema.parse(JSON.parse(String(row.renewal_reminder)));
+    }
+  } catch {
+    throw new InvalidBackup("订阅、续费信息或到期提醒配置无效");
   }
   const { users, settings, monitor_daily_stats } = snapshot.data;
   if (!users.some(user => user.role === "admin" && user.username &&
@@ -182,6 +224,7 @@ export function discardStaging(db: D1Database, id: string) {
 export async function restoreSnapshot(
   db: D1Database, snapshot: Snapshot, restoreId: string, sessionVersion: string | null
 ) {
+  const beforeSubscriptions = !snapshot.columns.subscriptions;
   const columns = await validateSnapshot(db, snapshot);
   // 断言与写入同属一个 D1 batch。缺片或另一次恢复先完成时触发错误，整批回滚。
   const commands = [db.prepare(`SELECT CASE WHEN
@@ -200,6 +243,18 @@ export async function restoreSnapshot(
     const rows = snapshot.data[name];
     if (!rows.length) continue;
     commands.push(db.prepare(`${insert(name)} FROM json_each(?) AS item`).bind(JSON.stringify(rows)));
+  }
+  if (!columns.notification_templates.includes("is_custom")) {
+    commands.push(...migrateNotificationTemplates(db));
+  }
+  // 恢复旧版本数据会覆盖 0015 迁移创建的模板，为还原后的账号补齐订阅模板。
+  if (beforeSubscriptions) {
+    const { name, type, subject, content } = subscriptionTemplate;
+    commands.push(db.prepare(`INSERT INTO notification_templates
+      (name, type, subject, content, is_default, is_custom, created_by, created_at, updated_at)
+      SELECT ?, ?, ?, ?, 1, 0, u.id, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP FROM users u
+      WHERE NOT EXISTS (SELECT 1 FROM notification_templates WHERE created_by = u.id AND type = ?)`)
+      .bind(name, type, subject, content, type));
   }
   for (const name of history) {
     commands.push(db.prepare(`${insert(name)}

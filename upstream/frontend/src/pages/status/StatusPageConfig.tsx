@@ -18,6 +18,7 @@ import {
   Checkbox,
 } from "@/components/ui";
 import LoadingSpinner from "../../components/LoadingSpinner";
+import { PagePending } from "@/components/PageOutlet";
 import { EyeOpenIcon, CopyIcon, CheckIcon } from "@radix-ui/react-icons";
 import { toast } from "sonner";
 import { getStatusPageConfig, saveStatusPageConfig } from "../../api/status";
@@ -187,18 +188,7 @@ const StatusPageConfig = () => {
     }
   };
 
-  if (loading) {
-    return (
-      <Box>
-        <div className="page-container detail-page">
-          <Flex justify="center" align="center" style={{ minHeight: "50vh" }} direction="column" gap="3">
-            <LoadingSpinner />
-            <Text size="3" color="gray">{t("common.loading")}</Text>
-          </Flex>
-        </div>
-      </Box>
-    );
-  }
+  if (loading) return <PagePending />;
 
   return (
     <Container>

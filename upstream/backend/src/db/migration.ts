@@ -1,3 +1,4 @@
+import { migrateNotificationTemplates } from "./migrateNotificationTemplates";
 import { MIGRATIONS } from "./generated-migrations";
 import { Bindings } from "../models";
 
@@ -56,12 +57,15 @@ export async function runMigrations(d1: Bindings["DB"]): Promise<void> {
         }
       }
 
+      const record = d1.prepare("INSERT INTO migrations (name, timestamp) VALUES (?, ?)")
+        .bind(migration.name, new Date().toISOString());
+      if (migration.name === "0016_notification_template_custom.sql") {
+        // 回填和迁移记录一并提交，避免部分失败时再次处理已升级的模板。
+        await d1.batch([...migrateNotificationTemplates(d1), record]);
+      } else {
+        await record.run();
+      }
       console.log(`迁移 ${migration.name} 成功`);
-      // 所有语句成功后再写入迁移记录
-      await d1
-        .prepare("INSERT INTO migrations (name, timestamp) VALUES (?, ?)")
-        .bind(migration.name, new Date().toISOString())
-        .run();
     }
 
     console.log("所有迁移已完成");

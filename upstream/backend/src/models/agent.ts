@@ -1,6 +1,7 @@
 import type { AgentLocation } from "../utils/location";
 // 客户端类型定义
 export interface Agent {
+  renewal?: import("../../../shared/renewal").Renewal | null;
   geo_auto?: AgentLocation | null;
   geo_override?: AgentLocation | null;
   id: number;

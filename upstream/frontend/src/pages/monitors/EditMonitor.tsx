@@ -1,3 +1,5 @@
+import ItemNotificationFields from "@/components/ItemNotificationFields";
+import type { NotificationOverride } from "../../../../shared/notifications";
 import MonitorNameFields from "@/components/MonitorNameFields";
 import { monitorName, splitMonitorName } from "@/lib/monitorGroups";
 import { toast } from "sonner";
@@ -12,7 +14,7 @@ import {
   IconButton,
   Container,
 } from "@radix-ui/themes";
-import LoadingSpinner from "../../components/LoadingSpinner";
+import { PagePending } from "@/components/PageOutlet";
 
 import {
   Button,
@@ -43,6 +45,8 @@ const EditMonitor = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { id } = useParams<{ id: string }>();
+  const [notification, setNotification] = useState<NotificationOverride>();
+  useEffect(() => { setNotification(undefined); }, [id]);
   const [loading, setLoading] = useState(false);
   const [loadingData, setLoadingData] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -200,6 +204,11 @@ const EditMonitor = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (notification?.mode === "custom" && !notification.rules.channels.length) {
+      toast.error(t("notifications.channels.selectChannels"));
+      return;
+    }
+
     if (!id) return;
 
     setLoading(true);
@@ -219,6 +228,7 @@ const EditMonitor = () => {
         headers: headersData,
         body: formData.body,
         remark: formData.remark,
+        notification,
       });
 
       if (response.success) {
@@ -240,16 +250,7 @@ const EditMonitor = () => {
   // 判断是否需要显示请求体输入框
   const showBodyField = ["POST", "PUT", "PATCH"].includes(formData.method);
 
-  if (loadingData) {
-    return (
-      <Box>
-        <Flex justify="center" align="center" direction="column" gap="3" style={{ minHeight: "400px" }}>
-          <LoadingSpinner />
-          <Text color="gray">{t("common.loading")}</Text>
-        </Flex>
-      </Box>
-    );
-  }
+  if (loadingData) return <PagePending />;
 
   if (error) {
     return (
@@ -474,6 +475,7 @@ const EditMonitor = () => {
                   placeholder={t("monitor.form.remarkPlaceholder")}
                 />
               </Box>
+              <ItemNotificationFields key={id} type="monitor" id={Number(id)} onChange={setNotification} />
             </Flex>
           </Box>
 

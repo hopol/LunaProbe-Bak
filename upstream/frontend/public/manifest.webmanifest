@@ -1,0 +1,29 @@
+{
+  "name": "LunaProbe · 月探",
+  "short_name": "LunaProbe",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#060c13",
+  "lang": "zh-CN",
+  "scope": "/",
+  "description": "监控网站可用性与服务器资源，接收告警并分享服务状态。",
+  "theme_color": "#060c13",
+  "icons": [
+    {
+      "src": "android-chrome-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "android-chrome-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "android-chrome-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

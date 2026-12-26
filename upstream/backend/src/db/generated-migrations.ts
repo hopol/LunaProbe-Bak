@@ -286,5 +286,110 @@ ALTER TABLE monitors ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0;`
   {
     name: "0012_agent_status_change.sql",
     sql: `ALTER TABLE agents ADD COLUMN status_changed_at TEXT;`
+  },
+  {
+    name: "0013_agent_renewals.sql",
+    sql: `ALTER TABLE agents ADD COLUMN renewal TEXT;
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS renewal_rules (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  config TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS renewal_deliveries (
+  agent_id INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  channel_id INTEGER NOT NULL REFERENCES notification_channels(id) ON DELETE CASCADE,
+  due TEXT NOT NULL,
+  day TEXT NOT NULL,
+  state TEXT NOT NULL,
+  attempts INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (day, agent_id, channel_id, due)
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS agents_renewal_owner_idx ON agents(created_by) WHERE renewal IS NOT NULL;`
+  },
+  {
+    name: "0014_host_notification_rules.sql",
+    sql: `ALTER TABLE notification_settings ADD COLUMN renewal_reminder TEXT;
+--> statement-breakpoint
+UPDATE notification_settings
+SET renewal_reminder = (
+  SELECT json_remove(config, '$.template', '$.channels', '$.inheritChannels')
+  FROM renewal_rules WHERE user_id = notification_settings.user_id
+)
+WHERE target_type = 'global-agent' AND renewal_reminder IS NULL;
+--> statement-breakpoint
+INSERT INTO notification_templates (name, type, subject, content, is_default, created_by, created_at, updated_at)
+SELECT '主机到期提醒', 'renewal', '主机到期提醒',
+  COALESCE(NULLIF(json_extract(r.config, '$.template'), ''), '\${name} · \${due} · \${remaining}' || char(10) || '\${region} · \${provider} · \${price} / \${cycle} · \${auto}'),
+  1, u.id, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+FROM users u LEFT JOIN renewal_rules r ON r.user_id = u.id
+WHERE NOT EXISTS (
+  SELECT 1 FROM notification_templates WHERE created_by = u.id AND type = 'renewal'
+);
+--> statement-breakpoint
+UPDATE agents SET renewal = json_remove(renewal, '$.schedule', '$.remind') WHERE renewal IS NOT NULL;`
+  },
+  {
+    name: "0015_subscriptions.sql",
+    sql: `CREATE TABLE IF NOT EXISTS subscriptions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  due TEXT NOT NULL,
+  enabled INTEGER NOT NULL,
+  auto INTEGER NOT NULL,
+  anchor INTEGER NOT NULL CHECK(anchor BETWEEN 1 AND 31),
+  revision INTEGER NOT NULL DEFAULT 1,
+  details TEXT NOT NULL CHECK(json_valid(details)),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS subscriptions_owner_due_idx ON subscriptions(created_by, due);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS subscriptions_auto_due_idx ON subscriptions(enabled, auto, due);
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS subscription_payments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  subscription_id INTEGER NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
+  date TEXT NOT NULL,
+  due TEXT NOT NULL,
+  amount REAL NOT NULL,
+  currency TEXT NOT NULL,
+  automatic INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS subscription_payments_owner_idx ON subscription_payments(subscription_id, date);
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS subscription_deliveries (
+  subscription_id INTEGER NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
+  channel_id INTEGER NOT NULL REFERENCES notification_channels(id) ON DELETE CASCADE,
+  due TEXT NOT NULL,
+  day TEXT NOT NULL,
+  state TEXT NOT NULL,
+  attempts INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY(day, subscription_id, channel_id, due)
+);
+--> statement-breakpoint
+INSERT INTO notification_templates (name, type, subject, content, is_default, created_by, created_at, updated_at)
+SELECT '订阅到期提醒', 'subscription', '订阅到期提醒',
+  '\${name} · \${due} · \${remaining}' || char(10) || '\${category} · \${price} / \${cycle} · \${auto}',
+  1, u.id, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+FROM users u
+WHERE NOT EXISTS (SELECT 1 FROM notification_templates WHERE created_by = u.id AND type = 'subscription');`
+  },
+  {
+    name: "0016_notification_template_custom.sql",
+    sql: `-- 先保护所有已有文案，再由迁移器和旧备份恢复流程共用的回填逻辑识别内置模板。
+ALTER TABLE notification_templates ADD COLUMN is_custom INTEGER NOT NULL DEFAULT 1 CHECK (is_custom IN (0, 1));`
   }
 ];

@@ -27,13 +27,14 @@ export default function ChannelSelector({
         )}
         {channels.map(channel => (
           <DropdownMenuCheckboxItem key={channel.id} checked={selectedChannelIds.includes(channel.id)}
+            disabled={!channel.enabled && !selectedChannelIds.includes(channel.id)}
             onSelect={event => event.preventDefault()}
             onCheckedChange={checked => onChange(checked
               ? [...selectedChannelIds, channel.id]
               : selectedChannelIds.filter(id => id !== channel.id)
             )}>
             <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3">
-              <span>{channel.name}</span>
+              <span>{channel.name}{!channel.enabled && " · " + t("notifications.channelOff")}</span>
               <span className="text-xs text-muted-foreground">{t("notifications.channels.type." + channel.type)}</span>
             </span>
           </DropdownMenuCheckboxItem>

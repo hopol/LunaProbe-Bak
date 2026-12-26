@@ -1,3 +1,4 @@
+import { itemRuleStatements } from "../repositories/alertRules";
 import * as models from "../models";
 import * as repositories from "../repositories";
 import * as NotificationService from "./NotificationService";
@@ -34,7 +35,9 @@ async function performSingleCheck(monitor: models.Monitor) {
     return {
       responseTime: Date.now() - start,
       statusCode: null,
-      error: error instanceof Error ? error.message : String(error),
+      error: controller.signal.aborted
+        ? `请求超时（${monitor.timeout || 30} 秒）`
+        : error instanceof Error ? error.message : String(error),
     };
   } finally {
     clearTimeout(timeout);
@@ -199,11 +202,12 @@ export async function updateMonitor(id: number, data: any, userId: number, userR
       updateData.last_checked = data.lastChecked;
     if (data.remark !== undefined) updateData.remark = data.remark;
 
-    // 执行更新
-    const updatedMonitor = await repositories.updateMonitorConfig(
-      id,
-      updateData
-    );
+    if (data.notification !== undefined && monitor.created_by !== userId) {
+      return { success: false, message: "无权修改通知设置", status: 403 };
+    }
+    const statements = await itemRuleStatements(userId, "monitor", id, data.notification);
+    if (!statements) return { success: false, message: "通知设置无效", status: 400 };
+    const updatedMonitor = await repositories.updateMonitorConfig(id, updateData, statements);
 
     // 如果是从暂停状态恢复，立即执行一次检查（同步阻塞，不带重试）
     if (isResuming) {

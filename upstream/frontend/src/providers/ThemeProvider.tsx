@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, ReactNode } from "react";
+import React, { createContext, useContext, useState, useEffect, useLayoutEffect, ReactNode } from "react";
 
 type ThemeMode = "light" | "dark" | "system";
 type Appearance = "light" | "dark";
@@ -57,8 +57,8 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({ children }) => {
 
     const appearance: Appearance = mode === "system" ? systemPreference : mode;
 
-    // Sync dark class on document root for CSS variables
-    useEffect(() => {
+    // Apply theme variables before the first frame.
+    useLayoutEffect(() => {
         if (appearance === "dark") {
             document.documentElement.classList.add("dark");
         } else {

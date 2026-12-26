@@ -149,18 +149,31 @@ function buildAgentUpdate(id: number, changes: Partial<typeof agents.$inferInser
     ? sql`CASE WHEN ${isOffline} THEN ${now} ELSE ${agents.status_changed_at} END`
     : undefined;
   return db.update(agents)
-    .set({ ...changes, updated_at: now, status_changed_at: recoveredAt })
+    .set({ ...changes, updated_at: changes.status === "active" ? now : undefined, status_changed_at: recoveredAt })
     .where(eq(agents.id, id));
 }
 
-export async function updateAgent(id: number, changes: Partial<typeof agents.$inferInsert>) {
+export async function updateAgent(id: number, changes: Partial<typeof agents.$inferInsert>, statements: unknown[] = []) {
   try {
-    const updatedAgent = await buildAgentUpdate(id, changes).returning();
+    const update = Object.keys(changes).length
+      ? buildAgentUpdate(id, changes).returning()
+      : db.select().from(agents).where(eq(agents.id, id));
+    const updatedAgent = statements.length ? (await db.batch([update, ...statements]))[0] : await update;
     return updatedAgent[0];
   } catch (error) {
     console.error("更新客户端失败:", error);
     throw new Error("更新客户端失败");
   }
+}
+
+// 只延长到期日；保留其他标签页修改的价格、提醒和位置，不改最后心跳时间。
+export async function extendRenewal(id: number, owner: number, previous: string, due: string) {
+  const [changed] = await db.update(agents)
+    .set({ renewal: sql`json_set(${agents.renewal}, '$.due', ${due})` })
+    .where(and(eq(agents.id, id), eq(agents.created_by, owner),
+      sql`json_extract(${agents.renewal}, '$.due') = ${previous}`))
+    .returning({ id: agents.id });
+  return Boolean(changed);
 }
 
 // 删除客户端
@@ -228,13 +241,14 @@ export async function recordAgentReport(
   info: Partial<typeof agents.$inferInsert>,
   metrics: Metrics[]
 ) {
-  // D1 batch 在同一事务内读取旧状态并写入心跳，只有第一份成功的上报能触发恢复通知。
-  const [previouslyOffline] = await db.batch([
-    db.select({ id: agents.id }).from(agents).where(and(eq(agents.id, id), isOffline)),
+  // 同一事务读取上次状态和磁盘数据，避免并发心跳重复触发上线或磁盘超限。
+  const [[previous]] = await db.batch([
+    db.select({ offline: isOffline, disks: agentMetrics24h.disk_metrics })
+      .from(agents).leftJoin(agentMetrics24h, latestMetric).where(eq(agents.id, id)),
     buildAgentUpdate(id, { ...info, status: "active" }),
     ...metrics.map((metric) => db.insert(agentMetrics24h).values(metric)),
   ]);
-  return { recovered: previouslyOffline.length > 0 };
+  return { recovered: !!previous?.offline, previousDisks: previous?.disks as string | null };
 }
 
 function readableAgentMetrics(agentId: number, userId?: number) {
@@ -264,7 +278,7 @@ export async function getLatestAgentMetrics(agentId: number, userId?: number) {
     .select()
     .from(agentMetrics24h)
     .where(readableAgentMetrics(agentId, userId))
-    .orderBy(desc(agentMetrics24h.timestamp))
+    .orderBy(desc(agentMetrics24h.timestamp), desc(agentMetrics24h.id))
     .limit(1);
   return metrics[0];
 }

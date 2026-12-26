@@ -16,6 +16,7 @@ export interface AgentGeography {
  */
 
 export interface Agent extends AgentGeography {
+  renewal?: import("../../../shared/renewal").Renewal | null;
   id: number;
   status_changed_at?: string | null;
   name: string;
@@ -39,6 +40,7 @@ export interface Agent extends AgentGeography {
 }
 
 export interface AgentWithLatestMetrics extends AgentGeography {
+  renewal?: import("../../../shared/renewal").Renewal | null;
   id: number;
   name: string;
   hostname?: string;

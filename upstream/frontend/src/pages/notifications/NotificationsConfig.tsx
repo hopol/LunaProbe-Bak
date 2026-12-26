@@ -1,5 +1,5 @@
 import DeleteDialog from "@/components/DeleteDialog";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import {
   Box,
   Flex,
@@ -9,7 +9,7 @@ import {
   Container,
   TextArea,
 } from "@radix-ui/themes";
-import LoadingSpinner from "../../components/LoadingSpinner";
+import { PagePending } from "@/components/PageOutlet";
 
 import {
   Button,
@@ -35,13 +35,12 @@ import {
 import { PlusIcon } from "@radix-ui/react-icons";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
-import { getAllMonitors } from "../../api/monitors";
-import { Monitor } from "../../types/monitors";
-import { getAllAgents } from "../../api/agents";
-import { Agent } from "../../types/agents";
+import { CalendarSync, CircleAlert, CircleCheck, Globe, LoaderCircle, RotateCcw, Send, Server } from "lucide-react";
 import {
   getNotificationConfig,
   saveNotificationSettings,
+  testNotificationChannel,
+  type ChannelTestResult,
   createNotificationChannel,
   updateNotificationChannel,
   deleteNotificationChannel,
@@ -54,7 +53,30 @@ import type {
   NotificationChannel as ApiNotificationChannel,
   NotificationTemplate as ApiNotificationTemplate,
 } from "../../types/notification";
-import ChannelSelector from "../../components/ChannelSelector";
+import SubscriptionNotificationFields from "@/components/SubscriptionNotificationFields";
+import { parseSender } from "../../../../shared/mailSender";
+import NotificationFields from "@/components/NotificationFields";
+import { defaultTemplates } from "../../../../shared/notificationTemplates";
+import TemplatePreview from "./TemplatePreview";
+
+const emptyChannel = {
+  botToken: "", chatId: "", apiKey: "", from: "", fromName: "", to: "", webhookUrl: "",
+};
+const emptyChannelErrors = { ...emptyChannel, name: "" };
+
+// 切换渠道时，不把隐藏字段中的其他渠道密钥一起发送或保存。
+function channelConfig(type: string, fields: typeof emptyChannel): Record<string, string> {
+  if (type === "telegram") {
+    return { botToken: fields.botToken.trim(), chatId: fields.chatId.trim() };
+  }
+  if (type === "resend") {
+    return {
+      apiKey: fields.apiKey.trim(), from: fields.from.trim(),
+      fromName: fields.fromName.trim(), to: fields.to.trim(),
+    };
+  }
+  return { webhookUrl: fields.webhookUrl.trim() };
+}
 
 const NotificationsConfig = () => {
   // 状态管理
@@ -63,12 +85,10 @@ const NotificationsConfig = () => {
   const [settings, setSettings] = useState<ApiNotificationSettings | null>(
     null
   );
-  const [monitors, setMonitors] = useState<Monitor[]>([]);
-  const [agents, setAgents] = useState<Agent[]>([]);
   const [loading, setLoading] = useState(true);
-  const [monitorsLoading, setMonitorsLoading] = useState(true);
-  const [agentsLoading, setAgentsLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [tab, setTab] = useState("global");
+  const activeChannels = channels.filter(channel => channel.enabled);
 
   // 渠道管理状态
   const [isAddChannelOpen, setIsAddChannelOpen] = useState(false);
@@ -80,25 +100,16 @@ const NotificationsConfig = () => {
   const [channelForm, setChannelForm] = useState({
     name: "",
     type: "telegram",
-    config: {
-      botToken: "",
-      chatId: "",
-      apiKey: "",
-      from: "",
-      to: "",
-      webhookUrl: "",
-    },
+    config: emptyChannel,
     enabled: true,
   });
-  const [channelFormErrors, setChannelFormErrors] = useState({
-    name: "",
-    botToken: "",
-    chatId: "",
-    apiKey: "",
-    from: "",
-    to: "",
-    webhookUrl: "",
-  });
+  const [channelFormErrors, setChannelFormErrors] = useState(emptyChannelErrors);
+  const [channelTest, setChannelTest] = useState<{
+    form: typeof channelForm;
+    status: "sending" | ChannelTestResult;
+  } | null>(null);
+  const testStatus = channelTest?.form === channelForm ? channelTest.status : null;
+  const testing = testStatus === "sending";
 
   // 模板管理状态
   const [isTemplateDialogOpen, setIsTemplateDialogOpen] = useState(false);
@@ -108,38 +119,23 @@ const NotificationsConfig = () => {
   const [templateForm, setTemplateForm] = useState({
     name: "",
     type: "monitor",
+    isCustom: true,
     subject: "",
     content: "",
   });
 
   const contentTextAreaRef = useRef<HTMLTextAreaElement>(null);
 
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
 
-  // 模板变量
-  const templateVariables = [
-    { value: "${name}", key: "name" },
-    { value: "${status}", key: "status" },
-    { value: "${previous_status}", key: "previous_status" },
-    { value: "${time}", key: "time" },
-    { value: "${url}", key: "url" },
-    { value: "${response_time}", key: "response_time" },
-    { value: "${status_code}", key: "status_code" },
-    { value: "${expected_status}", key: "expected_status" },
-    { value: "${error}", key: "error" },
-    { value: "${details}", key: "details" },
-    { value: "${hostname}", key: "hostname" },
-    { value: "${ip_addresses}", key: "ip_addresses" },
-    { value: "${os}", key: "os" },
-  ];
-
-  useEffect(() => {
-    loadData();
-    loadMonitorsAndAgents();
-  }, [t]);
+  const subjectRef = useRef<HTMLInputElement>(null);
+  const [targetField, setTargetField] = useState<"subject" | "content">("content");
+  const [previewEmail, setPreviewEmail] = useState(false);
+  const englishReminder = (type: string) =>
+    (type === "subscription" ? settings?.subscriptions : settings?.agents)?.reminder.language === "en";
 
   // 加载所有配置数据
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     try {
       setLoading(true);
       const configResponse = await getNotificationConfig();
@@ -147,7 +143,8 @@ const NotificationsConfig = () => {
       if (configResponse.success && configResponse.data) {
         setChannels(configResponse.data.channels);
         setTemplates(configResponse.data.templates);
-        setSettings(configResponse.data.settings);
+        const loaded = configResponse.data;
+        setSettings(previous => previous ?? loaded.settings);
       } else {
         console.error("获取通知配置失败:", configResponse.message);
         toast.error(t("notifications.fetch.error"));
@@ -158,133 +155,25 @@ const NotificationsConfig = () => {
     } finally {
       setLoading(false);
     }
-  };
+  }, [t]);
 
-  // 加载监控和客户端数据
-  const loadMonitorsAndAgents = async () => {
-    setMonitorsLoading(true);
-    setAgentsLoading(true);
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
 
-    const monitorsResponse = await getAllMonitors();
-    if (monitorsResponse.success && monitorsResponse.monitors) {
-      setMonitors(monitorsResponse.monitors);
-    } else {
-      console.error("获取监控数据失败:", monitorsResponse.message);
-    }
-    setMonitorsLoading(false);
-
-    const agentsResponse = await getAllAgents();
-    if (agentsResponse.success && agentsResponse.agents) {
-      setAgents(agentsResponse.agents);
-    }
-    setAgentsLoading(false);
-  };
-
-  // 处理全局监控设置变更
-  const handleMonitorSettingChange = (key: string, value: any) => {
-    if (!settings) return;
-
-    setSettings({
-      ...settings,
-      monitors: {
-        ...settings.monitors,
-        [key]: value,
-      },
-    });
-  };
-
-  // 处理全局客户端设置变更
-  const handleAgentSettingChange = (key: string, value: any) => {
-    if (!settings) return;
-
-    setSettings({
-      ...settings,
-      agents: {
-        ...settings.agents,
-        [key]: value,
-      },
-    });
-  };
-
-  // 处理特定监控设置变更
-  const handleSpecificMonitorSettingChange = (
-    monitorId: string,
-    key: string,
-    value: any
-  ) => {
-    if (!settings) return;
-
-    const currentSettings = settings.specificMonitors[monitorId] || {
-      enabled: false,
-      onDown: false,
-      onRecovery: false,
-      channels: [],
-    };
-
-    let updatedSettings = {
-      ...currentSettings,
-      [key]: value,
-    };
-
-    setSettings({
-      ...settings,
-      specificMonitors: {
-        ...settings.specificMonitors,
-        [monitorId]: updatedSettings,
-      },
-    });
-  };
-
-  // 处理特定客户端设置变更
-  const handleSpecificAgentSettingChange = (
-    agentId: string,
-    key: string,
-    value: any
-  ) => {
-    if (!settings) return;
-
-    const currentSettings = settings.specificAgents[agentId] || {
-      enabled: false,
-      onOffline: false,
-      onRecovery: false,
-      onCpuThreshold: false,
-      cpuThreshold: 90,
-      onMemoryThreshold: false,
-      memoryThreshold: 85,
-      onDiskThreshold: false,
-      diskThreshold: 90,
-      channels: [],
-    };
-
-    let updatedSettings = {
-      ...currentSettings,
-      [key]: value,
-    };
-
-    setSettings({
-      ...settings,
-      specificAgents: {
-        ...settings.specificAgents,
-        [agentId]: updatedSettings,
-      },
-    });
-  };
-
-  // 保存所有设置
   const handleSave = async () => {
-    if (!settings) return;
-
+    if (!settings || saving) return;
+    const activeIds = new Set(activeChannels.map(channel => channel.id));
+    if ([settings.monitors, settings.agents, settings.subscriptions].some(rules =>
+      rules.enabled && !rules.channels.some(id => activeIds.has(id)))) {
+      toast.error(t("notifications.channels.selectChannels"));
+      return;
+    }
     setSaving(true);
     try {
-      const response = await saveNotificationSettings(settings);
-
-      if (response.success) {
-        toast.success(t("notifications.save.success"));
-      } else {
-        toast.error(t("notifications.save.error"));
-      }
-    } catch (err) {
-      console.error("保存通知设置失败", err);
+      await saveNotificationSettings(settings);
+      toast.success(t("notifications.save.success"));
+    } catch {
       toast.error(t("notifications.save.error"));
     } finally {
       setSaving(false);
@@ -296,25 +185,10 @@ const NotificationsConfig = () => {
     setChannelForm({
       name: "",
       type: "telegram",
-      config: {
-        botToken: "",
-        chatId: "",
-        apiKey: "",
-        from: "",
-        to: "",
-        webhookUrl: "",
-      },
+      config: emptyChannel,
       enabled: true,
     });
-    setChannelFormErrors({
-      name: "",
-      botToken: "",
-      chatId: "",
-      apiKey: "",
-      from: "",
-      to: "",
-      webhookUrl: "",
-    });
+    setChannelFormErrors(emptyChannelErrors);
     setIsAddChannelOpen(true);
   };
 
@@ -354,20 +228,13 @@ const NotificationsConfig = () => {
         chatId: readString(normalizedConfig.chatId),
         apiKey: readString(normalizedConfig.apiKey),
         from: readString(normalizedConfig.from),
+        fromName: readString(normalizedConfig.fromName),
         to: readString(normalizedConfig.to),
         webhookUrl: readString(normalizedConfig.webhookUrl),
       },
       enabled: channel.enabled,
     });
-    setChannelFormErrors({
-      name: "",
-      botToken: "",
-      chatId: "",
-      apiKey: "",
-      from: "",
-      to: "",
-      webhookUrl: "",
-    });
+    setChannelFormErrors(emptyChannelErrors);
     setIsEditChannelOpen(true);
   };
 
@@ -384,20 +251,12 @@ const NotificationsConfig = () => {
   };
 
   // 验证渠道表单
-  const validateChannelForm = (): boolean => {
-    const errors = {
-      name: "",
-      botToken: "",
-      chatId: "",
-      apiKey: "",
-      from: "",
-      to: "",
-      webhookUrl: "",
-    };
+  const validateChannelForm = (requireName = true): boolean => {
+    const errors = { ...emptyChannelErrors };
 
     let isValid = true;
 
-    if (!channelForm.name.trim()) {
+    if (requireName && !channelForm.name.trim()) {
       errors.name = t("notifications.channels.errors.nameRequired");
       isValid = false;
     }
@@ -418,8 +277,16 @@ const NotificationsConfig = () => {
         errors.apiKey = t("notifications.channels.errors.apiKeyRequired");
         isValid = false;
       }
+      const sender = parseSender(channelForm.config);
+      if (!sender.validName) {
+        errors.fromName = t("notifications.channels.errors.invalidFromName");
+        isValid = false;
+      }
       if (!channelForm.config.from.trim()) {
         errors.from = t("notifications.channels.errors.fromRequired");
+        isValid = false;
+      } else if (!sender.validAddress) {
+        errors.from = t("notifications.channels.errors.invalidFromEmail");
         isValid = false;
       }
       if (!channelForm.config.to.trim()) {
@@ -441,9 +308,20 @@ const NotificationsConfig = () => {
     return isValid;
   };
 
+  const handleTestChannel = async () => {
+    if (testing || saving || !validateChannelForm(false)) return;
+    setChannelTest({ form: channelForm, status: "sending" });
+    const status = await testNotificationChannel({
+      type: channelForm.type,
+      config: channelConfig(channelForm.type, channelForm.config),
+    }, i18n.language);
+    // 弹窗可能已关闭，或用户已在测试另一个渠道。
+    setChannelTest(current => current?.form === channelForm ? { form: channelForm, status } : current);
+  };
+
   // 保存渠道
   const handleSaveChannel = async () => {
-    if (!validateChannelForm()) return;
+    if (testing || saving || !validateChannelForm()) return;
 
     setSaving(true);
     try {
@@ -451,7 +329,7 @@ const NotificationsConfig = () => {
         name: channelForm.name,
         type: channelForm.type,
         enabled: channelForm.enabled,
-        config: channelForm.config, // 直接传递对象
+        config: channelConfig(channelForm.type, channelForm.config),
       };
 
       if (isEditChannelOpen && selectedChannelId !== null) {
@@ -491,6 +369,19 @@ const NotificationsConfig = () => {
       const response = await deleteNotificationChannel(selectedChannelId);
       if (response.success) {
         toast.success(t("notifications.channels.deleteSuccess"));
+        setSettings(previous => {
+          if (!previous) return null;
+          const keep = (id: number) => id !== selectedChannelId;
+          const remaining = previous.subscriptions.channels.filter(keep);
+          return {
+            monitors: { ...previous.monitors, channels: previous.monitors.channels.filter(keep) },
+            subscriptions: {
+              ...previous.subscriptions, channels: remaining,
+              enabled: previous.subscriptions.enabled && remaining.length > 0,
+            },
+            agents: { ...previous.agents, channels: previous.agents.channels.filter(keep) },
+          };
+        });
         await loadData();
       } else {
         toast.error(t("notifications.channels.deleteError"));
@@ -509,9 +400,12 @@ const NotificationsConfig = () => {
     setTemplateForm({
       name: "",
       type: "monitor",
+      isCustom: true,
       subject: "",
       content: "",
     });
+    setTargetField("content");
+    setPreviewEmail(false);
     setIsTemplateDialogOpen(true);
   };
 
@@ -520,9 +414,12 @@ const NotificationsConfig = () => {
     setTemplateForm({
       name: template.name,
       type: template.type,
+      isCustom: template.isCustom,
       subject: template.subject,
       content: template.content,
     });
+    setTargetField("content");
+    setPreviewEmail(false);
     setIsTemplateDialogOpen(true);
   };
 
@@ -562,7 +459,7 @@ const NotificationsConfig = () => {
       }
       setIsTemplateDialogOpen(false);
     } catch (error) {
-      toast.error(t("notifications.templates.saveError"));
+      toast.error(t("notifications.save.error"));
     } finally {
       setSaving(false);
     }
@@ -590,26 +487,23 @@ const NotificationsConfig = () => {
 
   // 插入模板变量
   const insertVariable = (variable: string) => {
-    if (contentTextAreaRef.current) {
-      const start = contentTextAreaRef.current.selectionStart;
-      const end = contentTextAreaRef.current.selectionEnd;
-      const text = contentTextAreaRef.current.value;
-      const newText = text.substring(0, start) + variable + text.substring(end);
-      setTemplateForm({ ...templateForm, content: newText });
-      contentTextAreaRef.current.focus();
-    }
+    const field = targetField === "subject" ? subjectRef.current : contentTextAreaRef.current;
+    if (!field) return;
+    const start = field.selectionStart ?? field.value.length;
+    const end = field.selectionEnd ?? start;
+    const next = field.value.slice(0, start) + variable + field.value.slice(end);
+    if (field.maxLength > 0 && next.length > field.maxLength) return;
+    setTemplateForm({ ...templateForm, isCustom: true, [targetField]: next });
+    field.focus();
+    requestAnimationFrame(() => field.setSelectionRange(start + variable.length, start + variable.length));
   };
 
   // 渲染渠道Tab
   const renderChannelsTab = () => {
-    if (!settings) return <Flex justify="center" py="4"><LoadingSpinner /></Flex>;
+    if (!settings) return <p>{t("notifications.fetch.error")}</p>;
 
     return (
       <Flex direction="column" gap="2">
-        <Text className="text-sm text-muted-foreground">
-          {t("notifications.channels.tabDescription")}
-        </Text>
-
         <Box p="2">
           <Flex justify="between" align="center" wrap="wrap" gap="2" mb="2">
             <Text className="text-lg">{t("notifications.channels.title")}</Text>
@@ -676,14 +570,10 @@ const NotificationsConfig = () => {
 
   // 渲染模板Tab
   const renderTemplatesTab = () => {
-    if (!settings) return <Flex justify="center" py="4"><LoadingSpinner /></Flex>;
+    if (!settings) return <p>{t("notifications.fetch.error")}</p>;
 
     return (
       <Flex direction="column" gap="2">
-        <Text size="2" color="gray" mb="3">
-          {t("notifications.templates.tabDescription")}
-        </Text>
-
         <Box>
           <Flex justify="between" align="center" wrap="wrap" gap="2" mb="3">
             <Heading size="3">{t("notifications.templates.title")}</Heading>
@@ -694,60 +584,36 @@ const NotificationsConfig = () => {
           </Flex>
 
           <Box>
-            <Text size="2" color="gray" mb="3">
-              {t("notifications.templates.description")}
-            </Text>
-
             {templates.length === 0 ? (
               <Text color="gray">
                 {t("notifications.templates.noTemplates")}
               </Text>
             ) : (
-              <Flex direction="column" gap="3">
+              <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
                 {templates.map((template) => (
-                  <Card key={template.id} className="px-4">
-                    <Flex direction="column" gap="3">
-                      <Flex justify="between" align="center" wrap="wrap" gap="2">
-                        <Flex gap="2" align="center" wrap="wrap">
-                          <Text weight="medium">{template.name}</Text>
-                          {template.isDefault && (
-                            <Text size="1">
-                              {t("notifications.templates.defaultTemplate")}
-                            </Text>
-                          )}
-                        </Flex>
-                        <Flex gap="2">
-                          <Button
-                            variant="secondary"
-                            onClick={() => handleEditTemplateClick(template)}
-                          >
+                  <Card key={template.id} className="min-w-0 px-4">
+                    <div className="grid min-w-0 gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <strong className="min-w-0 font-semibold [overflow-wrap:anywhere]">
+                          {template.type === "subscription" ? t("subs.template")
+                            : template.type === "renewal" ? t("renewal.template") : template.name}
+                        </strong>
+                        <div className="flex items-center gap-2">
+                          <Button size="sm" variant="secondary" onClick={() => handleEditTemplateClick(template)}>
                             {t("common.edit")}
                           </Button>
-                          <Button
-                            variant="secondary"
-                            onClick={() => handleDeleteTemplateClick(template)}
-                            disabled={template.isDefault}
-                          >
-                            {t("common.delete")}
-                          </Button>
-                        </Flex>
-                      </Flex>
-                      <Box>
-                        <Text size="2" weight="medium">
-                          {t("notifications.templates.subject")}:
-                        </Text>
-                        <Text size="2">{template.subject}</Text>
-                      </Box>
-                      <Box>
-                        <Text size="2" weight="medium">
-                          {t("notifications.templates.content")}:
-                        </Text>
-                        <Box>{template.content}</Box>
-                      </Box>
-                    </Flex>
+                          {!template.isDefault && (
+                            <Button size="sm" variant="ghost" onClick={() => handleDeleteTemplateClick(template)}>
+                              {t("common.delete")}
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                      <TemplatePreview template={template} english={englishReminder(template.type)} />
+                    </div>
                   </Card>
                 ))}
-              </Flex>
+              </div>
             )}
           </Box>
         </Box>
@@ -755,597 +621,43 @@ const NotificationsConfig = () => {
     );
   };
 
-  // 渲染全局设置Tab
   const renderGlobalSettingsTab = () => {
-    if (!settings) return <Flex justify="center" py="4"><LoadingSpinner /></Flex>;
-
+    if (!settings) return <p>{t("notifications.fetch.error")}</p>;
     return (
-      <Flex direction="column" gap="2">
-        <Box>
-          <Card className="mt-2">
-            <Box p="1">
-              <Flex direction="column" gap="1" className="px-2">
-                <Flex justify="between" align="center">
-                  <Box>
-                    <Text as="p" weight="medium" size="3">
-                      {t("notifications.settings.monitors")}
-                    </Text>
-                    <Text as="p" size="2" color="gray" mt="1">
-                      {t("notifications.settings.monitors.description")}
-                    </Text>
-                  </Box>
-                  <Switch
-                    checked={settings.monitors.enabled}
-                    onCheckedChange={(checked) =>
-                      handleMonitorSettingChange("enabled", checked)
-                    }
-                  />
-                </Flex>
-                {settings.monitors.enabled && (
-                  <Box pl="4">
-                    <Flex direction="column" gap="3">
-                      <Flex align="center" gap="2">
-                        <Switch
-                          checked={settings.monitors.onDown}
-                          onCheckedChange={(checked) =>
-                            handleMonitorSettingChange("onDown", checked)
-                          }
-                        />
-                        <Text className="text-xs">
-                          {t("notifications.events.onDownOnly")}
-                        </Text>
-                      </Flex>
-                      <Flex align="center" gap="2">
-                        <Switch
-                          checked={settings.monitors.onRecovery}
-                          onCheckedChange={(checked) =>
-                            handleMonitorSettingChange("onRecovery", checked)
-                          }
-                        />
-                        <Text className="text-xs">
-                          {t("notifications.events.onRecovery")}
-                        </Text>
-                      </Flex>
-                      <Box>
-                        <Text className="text-xs mb-2">
-                          {t("notifications.specificSettings.channels")}
-                        </Text>
-                        <ChannelSelector
-                          channels={channels}
-                          selectedChannelIds={settings.monitors.channels}
-                          onChange={(channelIds: number[]) =>
-                            handleMonitorSettingChange("channels", channelIds)
-                          }
-                        />
-                      </Box>
-                    </Flex>
-                  </Box>
-                )}
-              </Flex>
-            </Box>
-          </Card>
-        </Box>
-        <Box>
-          <Card className="mt-2">
-            <Box p="1">
-              <Flex direction="column" gap="4" className="px-2">
-                <Flex justify="between" align="center">
-                  <Box>
-                    <Text as="p" weight="medium" size="3">
-                      {t("notifications.settings.agents")}
-                    </Text>
-                    <Text as="p" size="2" color="gray" mt="1">
-                      {t("notifications.settings.agents.description")}
-                    </Text>
-                  </Box>
-                  <Switch
-                    checked={settings.agents.enabled}
-                    onCheckedChange={(checked) =>
-                      handleAgentSettingChange("enabled", checked)
-                    }
-                  />
-                </Flex>
-                {settings.agents.enabled && (
-                  <Box pl="4">
-                    <Flex direction="column" gap="3">
-                      <Flex align="center" gap="2">
-                        <Switch
-                          checked={settings.agents.onOffline}
-                          onCheckedChange={(checked) =>
-                            handleAgentSettingChange("onOffline", checked)
-                          }
-                        />
-                        <Text size="2">
-                          {t("notifications.events.onOffline")}
-                        </Text>
-                      </Flex>
-                      <Flex align="center" gap="2">
-                        <Switch
-                          checked={settings.agents.onRecovery}
-                          onCheckedChange={(checked) =>
-                            handleAgentSettingChange("onRecovery", checked)
-                          }
-                        />
-                        <Text size="2">
-                          {t("notifications.events.onRecoveryAgent")}
-                        </Text>
-                      </Flex>
-                      <Flex align="center" gap="2">
-                        <Switch
-                          checked={settings.agents.onCpuThreshold}
-                          onCheckedChange={(checked) =>
-                            handleAgentSettingChange("onCpuThreshold", checked)
-                          }
-                        />
-                        <Text size="2">
-                          {t("notifications.events.onCpuThreshold")}
-                        </Text>
-                      </Flex>
-                      {settings.agents.onCpuThreshold && (
-                        <Flex pl="6" align="center" gap="2">
-                          <Text size="2">
-                            {t("notifications.threshold.label")}
-                          </Text>
-                          <TextField.Input
-                            size="1"
-                            type="number"
-                            min="0"
-                            max="100"
-                            value={settings.agents.cpuThreshold.toString()}
-                            onChange={(e) =>
-                              handleAgentSettingChange(
-                                "cpuThreshold",
-                                Number(e.target.value)
-                              )
-                            }
-                          />
-                          <Text size="2">
-                            {t("notifications.threshold.percent")}
-                          </Text>
-                        </Flex>
-                      )}
-                      <Flex align="center" gap="2">
-                        <Switch
-                          checked={settings.agents.onMemoryThreshold}
-                          onCheckedChange={(checked) =>
-                            handleAgentSettingChange(
-                              "onMemoryThreshold",
-                              checked
-                            )
-                          }
-                        />
-                        <Text size="2">
-                          {t("notifications.events.onMemoryThreshold")}
-                        </Text>
-                      </Flex>
-                      {settings.agents.onMemoryThreshold && (
-                        <Flex pl="6" align="center" gap="2">
-                          <Text size="2">
-                            {t("notifications.threshold.label")}
-                          </Text>
-                          <TextField.Input
-                            size="1"
-                            type="number"
-                            min="0"
-                            max="100"
-                            value={settings.agents.memoryThreshold.toString()}
-                            onChange={(e) =>
-                              handleAgentSettingChange(
-                                "memoryThreshold",
-                                Number(e.target.value)
-                              )
-                            }
-                          />
-                          <Text size="2">
-                            {t("notifications.threshold.percent")}
-                          </Text>
-                        </Flex>
-                      )}
-                      <Flex align="center" gap="2">
-                        <Switch
-                          checked={settings.agents.onDiskThreshold}
-                          onCheckedChange={(checked) =>
-                            handleAgentSettingChange("onDiskThreshold", checked)
-                          }
-                        />
-                        <Text size="2">
-                          {t("notifications.events.onDiskThreshold")}
-                        </Text>
-                      </Flex>
-                      {settings.agents.onDiskThreshold && (
-                        <Flex pl="6" align="center" gap="2">
-                          <Text size="2">
-                            {t("notifications.threshold.label")}
-                          </Text>
-                          <TextField.Input
-                            size="1"
-                            type="number"
-                            min="0"
-                            max="100"
-                            value={settings.agents.diskThreshold.toString()}
-                            onChange={(e) =>
-                              handleAgentSettingChange(
-                                "diskThreshold",
-                                Number(e.target.value)
-                              )
-                            }
-                          />
-                          <Text size="2">
-                            {t("notifications.threshold.percent")}
-                          </Text>
-                        </Flex>
-                      )}
-                      <Box>
-                        <Text size="2" weight="medium" mb="2">
-                          {t("notifications.specificSettings.channels")}
-                        </Text>
-                        <ChannelSelector
-                          channels={channels}
-                          selectedChannelIds={settings.agents.channels}
-                          onChange={(channelIds) =>
-                            handleAgentSettingChange("channels", channelIds)
-                          }
-                        />
-                      </Box>
-                    </Flex>
-                  </Box>
-                )}
-              </Flex>
-            </Box>
-          </Card>
-        </Box>
-      </Flex>
-    );
-  };
-
-  // 渲染特定监控设置Tab
-  const renderSpecificMonitorsTab = () => {
-    if (!settings) return <Flex justify="center" py="4"><LoadingSpinner /></Flex>;
-    if (monitorsLoading) return <Flex justify="center" py="4"><LoadingSpinner /></Flex>;
-
-    if (monitors.length === 0) {
-      return <Text color="gray">{t("monitors.noMonitors")}</Text>;
-    }
-
-    return (
-      <Flex direction="column" gap="2">
-        <Text size="2" color="gray" mb="3">
-          {t("notifications.specificMonitors.description")}
-        </Text>
-
-        {monitors.map((monitor) => {
-          const monitorId = monitor.id.toString();
-          const specificSettings = settings.specificMonitors[monitorId] || {
-            enabled: false,
-            onDown: false,
-            onRecovery: false,
-            channels: [],
-          };
-
+      <form id="global-notifications" className="grid min-w-0 gap-4 py-3"
+        onSubmit={event => { event.preventDefault(); handleSave(); }}>
+        {(["monitors", "agents", "subscriptions"] as const).map(key => {
+          const value = settings[key];
+          const Icon = key === "subscriptions" ? CalendarSync : key === "agents" ? Server : Globe;
+          const title = t("notifications.settings." + key);
           return (
-            <Card key={monitorId} className="px-4">
-              <Flex direction="column" gap="3">
-                <Flex justify="between" align="center" gap="3">
-                  <Box>
-                    <Text weight="medium">{monitor.name}</Text>
-                    <Text as="p" size="1" color="gray">
-                      {monitor.url}
-                    </Text>
-                  </Box>
-                  <Switch
-                    checked={specificSettings.enabled}
-                    onCheckedChange={(checked) =>
-                      handleSpecificMonitorSettingChange(
-                        monitorId,
-                        "enabled",
-                        checked
-                      )
-                    }
-                  />
-                </Flex>
-
-                {specificSettings.enabled && (
-                  <Box pl="4">
-                    <Flex direction="column" gap="3">
-                      <Flex align="center" gap="2">
-                        <Switch
-                          checked={specificSettings.onDown}
-                          onCheckedChange={(checked) =>
-                            handleSpecificMonitorSettingChange(
-                              monitorId,
-                              "onDown",
-                              checked
-                            )
-                          }
-                        />
-                        <Text size="2">
-                          {t("notifications.events.onDownOnly")}
-                        </Text>
-                      </Flex>
-                      <Flex align="center" gap="2">
-                        <Switch
-                          checked={specificSettings.onRecovery}
-                          onCheckedChange={(checked) =>
-                            handleSpecificMonitorSettingChange(
-                              monitorId,
-                              "onRecovery",
-                              checked
-                            )
-                          }
-                        />
-                        <Text size="2">
-                          {t("notifications.events.onRecovery")}
-                        </Text>
-                      </Flex>
-                      <Box>
-                        <Text size="2" weight="medium" mb="2">
-                          {t("notifications.specificSettings.channels")}
-                        </Text>
-                        <ChannelSelector
-                          channels={channels}
-                          selectedChannelIds={specificSettings.channels}
-                          onChange={(channelIds) =>
-                            handleSpecificMonitorSettingChange(
-                              monitorId,
-                              "channels",
-                              channelIds
-                            )
-                          }
-                        />
-                      </Box>
-                    </Flex>
-                  </Box>
-                )}
-              </Flex>
-            </Card>
+            <fieldset key={key} disabled={saving}
+              className="grid min-w-0 gap-4 rounded-2xl border bg-background/35 p-4 sm:p-5">
+              <label className="flex items-center justify-between gap-3 text-sm font-semibold">
+                <span className="flex items-center gap-2"><Icon size={17} className="text-primary" />{title}</span>
+                <Switch checked={value.enabled}
+                  onCheckedChange={enabled => setSettings({ ...settings, [key]: { ...value, enabled } })} />
+              </label>
+              {value.enabled && (key === "subscriptions" ? (
+                <SubscriptionNotificationFields value={settings.subscriptions} channels={channels}
+                  onManageChannels={() => setTab("channels")}
+                  onChange={subscriptions => setSettings({ ...settings, subscriptions })} />
+              ) : (
+                <NotificationFields value={settings[key]} channels={channels}
+                  onChange={rules => setSettings({ ...settings, [key]: rules })} />
+              ))}
+            </fieldset>
           );
         })}
-      </Flex>
+      </form>
     );
   };
 
-  // 渲染特定客户端设置Tab
-  const renderSpecificAgentsTab = () => {
-    if (!settings) return <Flex justify="center" py="4"><LoadingSpinner /></Flex>;
-    if (agentsLoading) return <Flex justify="center" py="4"><LoadingSpinner /></Flex>;
-
-    if (agents.length === 0) {
-      return <Text color="gray">{t("agents.noAgents")}</Text>;
-    }
-
-    return (
-      <Flex direction="column" gap="2">
-        <Text size="2" color="gray" mb="3">
-          {t("notifications.specificAgents.description")}
-        </Text>
-
-        {agents.map((agent) => {
-          const agentId = agent.id.toString();
-          const specificSettings = settings.specificAgents[agentId] || {
-            enabled: false,
-            onOffline: false,
-            onRecovery: false,
-            onCpuThreshold: false,
-            cpuThreshold: 90,
-            onMemoryThreshold: false,
-            memoryThreshold: 85,
-            onDiskThreshold: false,
-            diskThreshold: 90,
-            channels: [],
-          };
-
-          return (
-            <Card key={agentId} className="px-4">
-              <Flex direction="column" gap="3">
-                <Flex justify="between" align="center" gap="3">
-                  <Box>
-                    <Text weight="medium">{agent.name}</Text>
-                    <Text as="p" size="1" color="gray">
-                      {(() => {
-                        try {
-                          const ipArray = JSON.parse(
-                            String(agent.ip_addresses || "[]")
-                          );
-                          return Array.isArray(ipArray) && ipArray.length > 0
-                            ? ipArray.join(", ")
-                            : String(agent.ip_addresses || "");
-                        } catch (e) {
-                          return String(agent.ip_addresses || "");
-                        }
-                      })()}
-                    </Text>
-                  </Box>
-                  <Switch
-                    checked={specificSettings.enabled}
-                    onCheckedChange={(checked) =>
-                      handleSpecificAgentSettingChange(
-                        agentId,
-                        "enabled",
-                        checked
-                      )
-                    }
-                  />
-                </Flex>
-                {specificSettings.enabled && (
-                  <Box pl="4">
-                    <Flex direction="column" gap="3">
-                      <Flex align="center" gap="2">
-                        <Switch
-                          checked={specificSettings.onOffline}
-                          onCheckedChange={(checked) =>
-                            handleSpecificAgentSettingChange(
-                              agentId,
-                              "onOffline",
-                              checked
-                            )
-                          }
-                        />
-                        <Text size="2">
-                          {t("notifications.events.onOffline")}
-                        </Text>
-                      </Flex>
-                      <Flex align="center" gap="2">
-                        <Switch
-                          checked={specificSettings.onRecovery}
-                          onCheckedChange={(checked) =>
-                            handleSpecificAgentSettingChange(
-                              agentId,
-                              "onRecovery",
-                              checked
-                            )
-                          }
-                        />
-                        <Text size="2">
-                          {t("notifications.events.onRecoveryAgent")}
-                        </Text>
-                      </Flex>
-                      <Flex align="center" gap="2">
-                        <Switch
-                          checked={specificSettings.onCpuThreshold}
-                          onCheckedChange={(checked) =>
-                            handleSpecificAgentSettingChange(
-                              agentId,
-                              "onCpuThreshold",
-                              checked
-                            )
-                          }
-                        />
-                        <Text size="2">
-                          {t("notifications.events.onCpuThreshold")}
-                        </Text>
-                      </Flex>
-                      {specificSettings.onCpuThreshold && (
-                        <Flex pl="6" align="center" gap="2">
-                          <Text size="2">
-                            {t("notifications.threshold.label")}
-                          </Text>
-                          <TextField.Input
-                            size="1"
-                            type="number"
-                            min="0"
-                            max="100"
-                            value={specificSettings.cpuThreshold.toString()}
-                            onChange={(e) =>
-                              handleSpecificAgentSettingChange(
-                                agentId,
-                                "cpuThreshold",
-                                Number(e.target.value)
-                              )
-                            }
-                          />
-                          <Text size="2">
-                            {t("notifications.threshold.percent")}
-                          </Text>
-                        </Flex>
-                      )}
-                      <Flex align="center" gap="2">
-                        <Switch
-                          checked={specificSettings.onMemoryThreshold}
-                          onCheckedChange={(checked) =>
-                            handleSpecificAgentSettingChange(
-                              agentId,
-                              "onMemoryThreshold",
-                              checked
-                            )
-                          }
-                        />
-                        <Text size="2">
-                          {t("notifications.events.onMemoryThreshold")}
-                        </Text>
-                      </Flex>
-                      {specificSettings.onMemoryThreshold && (
-                        <Flex pl="6" align="center" gap="2">
-                          <Text size="2">
-                            {t("notifications.threshold.label")}
-                          </Text>
-                          <TextField.Input
-                            size="1"
-                            type="number"
-                            min="0"
-                            max="100"
-                            value={specificSettings.memoryThreshold.toString()}
-                            onChange={(e) =>
-                              handleSpecificAgentSettingChange(
-                                agentId,
-                                "memoryThreshold",
-                                Number(e.target.value)
-                              )
-                            }
-                          />
-                          <Text size="2">
-                            {t("notifications.threshold.percent")}
-                          </Text>
-                        </Flex>
-                      )}
-                      <Flex align="center" gap="2">
-                        <Switch
-                          checked={specificSettings.onDiskThreshold}
-                          onCheckedChange={(checked) =>
-                            handleSpecificAgentSettingChange(
-                              agentId,
-                              "onDiskThreshold",
-                              checked
-                            )
-                          }
-                        />
-                        <Text size="2">
-                          {t("notifications.events.onDiskThreshold")}
-                        </Text>
-                      </Flex>
-                      {specificSettings.onDiskThreshold && (
-                        <Flex pl="6" align="center" gap="2">
-                          <Text size="2">
-                            {t("notifications.threshold.label")}
-                          </Text>
-                          <TextField.Input
-                            size="1"
-                            type="number"
-                            min="0"
-                            max="100"
-                            value={specificSettings.diskThreshold.toString()}
-                            onChange={(e) =>
-                              handleSpecificAgentSettingChange(
-                                agentId,
-                                "diskThreshold",
-                                Number(e.target.value)
-                              )
-                            }
-                          />
-                          <Text size="2">
-                            {t("notifications.threshold.percent")}
-                          </Text>
-                        </Flex>
-                      )}
-                      <Box>
-                        <Text size="2" weight="medium" mb="2">
-                          {t("notifications.specificSettings.channels")}
-                        </Text>
-                        <ChannelSelector
-                          channels={channels}
-                          selectedChannelIds={specificSettings.channels}
-                          onChange={(channelIds) =>
-                            handleSpecificAgentSettingChange(
-                              agentId,
-                              "channels",
-                              channelIds
-                            )
-                          }
-                        />
-                      </Box>
-                    </Flex>
-                  </Box>
-                )}
-              </Flex>
-            </Card>
-          );
-        })}
-      </Flex>
-    );
-  };
-
-  // 渲染渠道对话框
   const renderChannelDialog = () => {
     const isOpen = isAddChannelOpen || isEditChannelOpen;
+    const resultKey = testStatus === "invalid" || testStatus === "failed"
+      ? testStatus + "." + channelForm.type
+      : testStatus;
     const title = isEditChannelOpen
       ? t("notifications.channels.edit")
       : t("notifications.channels.add");
@@ -1355,6 +667,7 @@ const NotificationsConfig = () => {
         open={isOpen}
         onOpenChange={(open) => {
           if (!open) {
+            setChannelTest(null);
             setIsAddChannelOpen(false);
             setIsEditChannelOpen(false);
           }
@@ -1362,7 +675,7 @@ const NotificationsConfig = () => {
       >
         <DialogContent className="dialog-form">
           <DialogTitle>{title}</DialogTitle>
-          <div className="dialog-fields">
+          <fieldset className="dialog-fields" disabled={testing || saving}>
             <DialogDescription>
               {t("notifications.channels.dialogDescription")}
             </DialogDescription>
@@ -1379,10 +692,12 @@ const NotificationsConfig = () => {
               </Text>
             )}
             <Select
+              disabled={testing || saving}
               value={channelForm.type}
-              onValueChange={(value) =>
-                setChannelForm({ ...channelForm, type: value })
-              }
+              onValueChange={value => {
+                setChannelFormErrors(emptyChannelErrors);
+                setChannelForm({ ...channelForm, type: value });
+              }}
             >
               <SelectTrigger aria-label={t("notifications.channels.type")}>
                 <SelectValue />
@@ -1450,51 +765,28 @@ const NotificationsConfig = () => {
             )}
             {channelForm.type === "resend" && (
               <>
-                <TextField.Input
-                  placeholder={t("notifications.channels.apiKey")}
-                  value={channelForm.config.apiKey}
-                  onChange={(e) =>
-                    setChannelForm({
-                      ...channelForm,
-                      config: { ...channelForm.config, apiKey: e.target.value },
-                    })
-                  }
-                />
-                {channelFormErrors.apiKey && (
-                  <Text role="alert" className="text-xs text-destructive">
-                    {channelFormErrors.apiKey}
-                  </Text>
-                )}
-                <TextField.Input
-                  placeholder={t("notifications.channels.from")}
-                  value={channelForm.config.from}
-                  onChange={(e) =>
-                    setChannelForm({
-                      ...channelForm,
-                      config: { ...channelForm.config, from: e.target.value },
-                    })
-                  }
-                />
-                {channelFormErrors.from && (
-                  <Text role="alert" className="text-xs text-destructive">
-                    {channelFormErrors.from}
-                  </Text>
-                )}
-                <TextField.Input
-                  placeholder={t("notifications.channels.to")}
-                  value={channelForm.config.to}
-                  onChange={(e) =>
-                    setChannelForm({
-                      ...channelForm,
-                      config: { ...channelForm.config, to: e.target.value },
-                    })
-                  }
-                />
-                {channelFormErrors.to && (
-                  <Text role="alert" className="text-xs text-destructive">
-                    {channelFormErrors.to}
-                  </Text>
-                )}
+                {(["apiKey", "fromName", "from", "to"] as const).map(key => (
+                  <label key={key} className="grid min-w-0 gap-1.5 text-sm">
+                    {t("notifications.channels." + key)}
+                    <TextField.Input
+                      type={key === "apiKey" ? "password" : key === "from" ? "email" : "text"}
+                      autoComplete="off"
+                      maxLength={key === "fromName" ? 64 : undefined}
+                      placeholder={{
+                        apiKey: "re_…", fromName: "LunaProbe",
+                        from: "alerts@example.com", to: "admin@example.com, ops@example.com",
+                      }[key]}
+                      value={channelForm.config[key]}
+                      onChange={event => setChannelForm({
+                        ...channelForm,
+                        config: { ...channelForm.config, [key]: event.target.value },
+                      })}
+                    />
+                    {channelFormErrors[key] && (
+                      <Text role="alert" className="text-xs text-destructive">{channelFormErrors[key]}</Text>
+                    )}
+                  </label>
+                ))}
               </>
             )}
             {(channelForm.type === "feishu" ||
@@ -1520,14 +812,29 @@ const NotificationsConfig = () => {
                   )}
                 </>
               )}
-          </div>
-          <DialogFooter>
-            <DialogClose asChild>
-              <Button variant="ghost">{t("common.cancel")}</Button>
-            </DialogClose>
-            <Button onClick={handleSaveChannel} disabled={saving}>
-              {saving ? t("common.savingChanges") : t("common.save")}
+          </fieldset>
+          <DialogFooter className="items-center">
+            {testStatus && !testing && (
+              <div role="status" className={`flex w-full items-start gap-2 text-sm ${testStatus === "sent" ? "text-primary" : "text-destructive"}`}>
+                {testStatus === "sent"
+                  ? <CircleCheck className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                  : <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />}
+                {t("notifications.channels.test." + resultKey)}
+              </div>
+            )}
+            <Button type="button" variant="outline" size="sm" className="mr-auto text-primary"
+              disabled={testing || saving} aria-busy={testing} onClick={handleTestChannel}>
+              {testing ? <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" /> : <Send aria-hidden="true" />}
+              {t(testing ? "notifications.channels.test.sending" : "notifications.channels.test.action")}
             </Button>
+            <div className="flex items-center gap-1 sm:gap-2">
+              <DialogClose asChild>
+                <Button variant="ghost" className="px-3 sm:px-4">{t("common.cancel")}</Button>
+              </DialogClose>
+              <Button onClick={handleSaveChannel} disabled={saving || testing}>
+                {saving ? t("common.savingChanges") : t("common.save")}
+              </Button>
+            </div>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -1536,92 +843,152 @@ const NotificationsConfig = () => {
 
   // 渲染模板对话框
   const renderTemplateDialog = () => {
+    const isSubscription = templateForm.type === "subscription";
+    const isRenewal = templateForm.type === "renewal" || isSubscription;
+    const defaults = defaultTemplates.find(template => template.type === templateForm.type);
+    const details = templateForm.type === "agent"
+      ? ["host", "hostname", "ip_addresses", "os", "last_seen"]
+      : ["address", "url", "response_time", "status_code", "expected_status"];
+    const variables = isRenewal
+      ? [
+          ...(targetField === "subject" ? ["event", "summary", "count"] : []),
+          "name", "remaining", "due", "context", "billing", "auto",
+          isSubscription ? "category" : "region", "provider", "price", "cycle",
+        ]
+      : ["event", "name", "diagnosis", "time", ...details, "status", "previous_status", "error", "details"];
     return (
       <Dialog
         open={isTemplateDialogOpen}
         onOpenChange={setIsTemplateDialogOpen}
       >
-        <DialogContent className="dialog-form" aria-describedby={undefined}>
+        <DialogContent className="dialog-form max-w-xl" aria-describedby={undefined}>
           <DialogTitle>
-            {selectedTemplate
+            {isRenewal ? t(isSubscription ? "subs.template" : "renewal.template") : selectedTemplate
               ? t("notifications.templates.edit")
               : t("notifications.templates.add")}
           </DialogTitle>
           <div className="dialog-fields">
-            <TextField.Input
-              placeholder={t("notifications.templates.name")}
-              value={templateForm.name}
-              onChange={(e) =>
-                setTemplateForm({ ...templateForm, name: e.target.value })
-              }
-            />
-            <Select
-              value={templateForm.type}
-              onValueChange={(value) =>
-                setTemplateForm({ ...templateForm, type: value })
-              }
-            >
-              <SelectTrigger aria-label={t("notifications.templates.title")}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="monitor">
-                  {t("notifications.settings.monitors")}
-                </SelectItem>
-                <SelectItem value="agent">
-                  {t("notifications.settings.agents")}
-                </SelectItem>
-              </SelectContent>
-            </Select>
-            <TextField.Input
-              placeholder={t("notifications.templates.subject")}
-              value={templateForm.subject}
-              onChange={(e) =>
-                setTemplateForm({ ...templateForm, subject: e.target.value })
-              }
-            />
-            <TextArea
-              ref={contentTextAreaRef}
-              placeholder={t("notifications.templates.content")}
-              value={templateForm.content}
-              onChange={(e) =>
-                setTemplateForm({ ...templateForm, content: e.target.value })
-              }
-              rows={5}
-            />
-            <Box>
-              <Text size="2" weight="medium" mb="2">
-                {t("notifications.templates.variables")}
-              </Text>
-              <div className="mt-2 flex flex-wrap gap-2">
-                {templateVariables.map((variable) => (
-                  <Button
-                    key={variable.value}
-                    size="sm"
-                    className="h-8 px-2.5 text-xs sm:h-7"
-                    variant="secondary"
-                    onClick={() => insertVariable(variable.value)}
+            <div className="flex flex-wrap items-center gap-2">
+              <Button size="sm" variant={previewEmail ? "secondary" : "default"}
+                aria-pressed={!previewEmail} onClick={() => setPreviewEmail(false)}>
+                {t("common.edit")}
+              </Button>
+              <Button size="sm" variant={previewEmail ? "default" : "secondary"}
+                aria-pressed={previewEmail} onClick={() => setPreviewEmail(true)}>
+                {t("notifications.templates.emailPreview")}
+              </Button>
+            </div>
+            {previewEmail ? (
+              <TemplatePreview template={templateForm} english={englishReminder(templateForm.type)} email />
+            ) : (
+              <>
+                {!isRenewal && <>
+                  <TextField.Input
+                    placeholder={t("notifications.templates.name")}
+                    value={templateForm.name}
+                    onChange={(e) =>
+                      setTemplateForm({ ...templateForm, name: e.target.value })
+                    }
+                  />
+                  <Select
+                    disabled={selectedTemplate?.isDefault}
+                    value={templateForm.type}
+                    onValueChange={(value) =>
+                      setTemplateForm({ ...templateForm, type: value, isCustom: true })
+                    }
                   >
-                    {t(`notifications.variables.${variable.key}`)}
-                  </Button>
-                ))}
-              </div>
-            </Box>
+                    <SelectTrigger aria-label={t("notifications.templates.title")}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="monitor">
+                        {t("notifications.settings.monitors")}
+                      </SelectItem>
+                      <SelectItem value="agent">
+                        {t("notifications.settings.agents")}
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </>}
+                <TextField.Input
+                  ref={subjectRef}
+                  onFocus={() => setTargetField("subject")}
+                  aria-label={t("notifications.templates.subject")}
+                  placeholder={t("notifications.templates.subject")}
+                  value={templateForm.subject}
+                  onChange={(e) =>
+                    setTemplateForm({ ...templateForm, isCustom: true, subject: e.target.value })
+                  }
+                />
+                <TextArea
+                  ref={contentTextAreaRef}
+                  onFocus={() => setTargetField("content")}
+                  aria-label={t("notifications.templates.content")}
+                  placeholder={t("notifications.templates.content")}
+                  maxLength={isRenewal ? 500 : undefined}
+                  value={templateForm.content}
+                  onChange={(e) =>
+                    setTemplateForm({ ...templateForm, isCustom: true, content: e.target.value })
+                  }
+                  rows={5}
+                />
+                <Box>
+                  <Text size="2" weight="medium" mb="2">
+                    {t("notifications.templates.variables")} · {t("notifications.templates." + targetField)}
+                  </Text>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {variables.map((variable) => (
+                      <Button
+                        key={variable}
+                        title={"${" + variable + "}"}
+                        size="sm"
+                        className="h-8 px-2.5 text-xs sm:h-7"
+                        variant="secondary"
+                        onClick={() => insertVariable("${" + variable + "}")}
+                      >
+                        {t("notifications.variables." + variable)}
+                      </Button>
+                    ))}
+                  </div>
+                </Box>
+              </>
+            )}
           </div>
-          <DialogFooter>
-            <DialogClose asChild>
-              <Button variant="ghost">{t("common.cancel")}</Button>
-            </DialogClose>
-            <Button onClick={handleSaveTemplate} disabled={saving}>
-              {saving ? t("common.savingChanges") : t("common.save")}
-            </Button>
+          <DialogFooter className="items-center">
+            {defaults && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="group mr-auto gap-1.5 border border-primary/15 bg-primary/5 text-xs font-medium text-primary hover:bg-primary/10 hover:text-primary disabled:border-transparent disabled:bg-transparent disabled:text-muted-foreground sm:text-sm"
+                disabled={saving || !templateForm.isCustom}
+                onClick={() => setTemplateForm({
+                  ...templateForm,
+                  isCustom: false,
+                  subject: defaults.subject,
+                  content: defaults.content,
+                })}
+              >
+                <RotateCcw aria-hidden="true" className="size-3.5 motion-safe:transition-transform motion-safe:group-hover:-rotate-45" />
+                {t("renewal.resetTemplate")}
+              </Button>
+            )}
+            <div className="flex items-center gap-1 sm:gap-2">
+              <DialogClose asChild>
+                <Button variant="ghost" className="px-3 sm:px-4">{t("common.cancel")}</Button>
+              </DialogClose>
+              <Button onClick={handleSaveTemplate} disabled={saving}>
+                {saving ? t("common.savingChanges") : t("common.save")}
+              </Button>
+            </div>
           </DialogFooter>
         </DialogContent>
       </Dialog>
     );
   };
 
-  // 渲染删除模板对话框
+  if (loading && !settings) return <PagePending />;
+
   return (
     <Box>
       <Container>
@@ -1632,62 +999,40 @@ const NotificationsConfig = () => {
                 {t("notifications.title")}
               </Heading>
             </Flex>
-            <Button
-              className="ml-auto"
-              variant="default"
-              onClick={handleSave}
-              disabled={saving}
-            >
-              {saving ? t("common.savingChanges") : t("common.save")}
-            </Button>
+            {tab !== "templates" && tab !== "channels" && (
+              <Button className="ml-auto" type="submit" form="global-notifications" disabled={saving || loading}>
+                {saving ? t("common.savingChanges") : t("common.save")}
+              </Button>
+            )}
           </Flex>
         </Box>
 
-        {loading ? (
-          <Flex justify="center" align="center" direction="column" gap="3" style={{ minHeight: "400px" }}>
-            <LoadingSpinner />
-            <Text color="gray">{t("common.loading")}</Text>
-          </Flex>
-        ) : (
-          <Card className="mb-4">
-            <Tabs defaultValue="global">
-              <TabsList className="overflow-auto">
-                <TabsTrigger value="global">
-                  {t("notifications.tabs.global")}
-                </TabsTrigger>
-                <TabsTrigger value="channels">
-                  {t("notifications.tabs.channels")}
-                </TabsTrigger>
-                <TabsTrigger value="templates">
-                  {t("notifications.tabs.templates")}
-                </TabsTrigger>
-                <TabsTrigger value="specificMonitors">
-                  {t("notifications.tabs.specificMonitors")}
-                </TabsTrigger>
-                <TabsTrigger value="specificAgents">
-                  {t("notifications.tabs.specificAgents")}
-                </TabsTrigger>
-              </TabsList>
-              <Box pt="2" px="2">
-                <TabsContent value="global">
-                  {renderGlobalSettingsTab()}
-                </TabsContent>
-                <TabsContent value="channels">
-                  {renderChannelsTab()}
-                </TabsContent>
-                <TabsContent value="templates">
-                  {renderTemplatesTab()}
-                </TabsContent>
-                <TabsContent value="specificMonitors">
-                  {renderSpecificMonitorsTab()}
-                </TabsContent>
-                <TabsContent value="specificAgents">
-                  {renderSpecificAgentsTab()}
-                </TabsContent>
-              </Box>
-            </Tabs>
-          </Card>
-        )}
+        <Card className="mb-4">
+          <Tabs value={tab} onValueChange={setTab}>
+            <TabsList className="overflow-auto">
+              <TabsTrigger value="global">
+                {t("notifications.tabs.global")}
+              </TabsTrigger>
+              <TabsTrigger value="channels">
+                {t("notifications.tabs.channels")}
+              </TabsTrigger>
+              <TabsTrigger value="templates">
+                {t("notifications.tabs.templates")}
+              </TabsTrigger>
+            </TabsList>
+            <Box pt="2" px="2">
+              <TabsContent value="global">
+                {renderGlobalSettingsTab()}
+              </TabsContent>
+              <TabsContent value="channels">
+                {renderChannelsTab()}
+              </TabsContent>
+              <TabsContent value="templates">
+                {renderTemplatesTab()}
+              </TabsContent>
+            </Box>
+          </Tabs>
+        </Card>
       </Container>
 
       {renderChannelDialog()}

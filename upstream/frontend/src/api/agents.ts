@@ -1,3 +1,4 @@
+import type { NotificationOverride } from "../../../shared/notifications";
 import api from "./client";
 import {
   Agent,
@@ -71,7 +72,7 @@ export const deleteAgent = async (
 
 export const updateAgent = async (
   id: number,
-  data: Partial<Agent>
+  data: Partial<Agent> & { notification?: NotificationOverride }
 ): Promise<AgentResponse> => {
   try {
     const response = await api.put(`/api/agents/${id}`, data);

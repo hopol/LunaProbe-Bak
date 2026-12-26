@@ -10,7 +10,9 @@ import { MonitorWithDailyStatsAndStatusHistory } from "../types/monitors";
 import { useTranslation } from "react-i18next";
 import LoadingSpinner from "./LoadingSpinner";
 import StatusBar from "./MonitorStatusBar";
-import ResponseTimeChart from "./ResponseTimeChart";
+import { lazy, Suspense } from "react";
+
+const ResponseTimeChart = lazy(() => import("./ResponseTimeChart"));
 
 interface MonitorCardProps {
   monitor: MonitorWithDailyStatsAndStatusHistory;
@@ -48,7 +50,7 @@ const MonitorCard = ({ monitor }: MonitorCardProps) => {
   };
 
   // 状态颜色映射
-  const statusColors: { [key: string]: string } = {
+  const statusColors: Record<string, React.ComponentProps<typeof Badge>["color"]> = {
     up: "green",
     down: "red",
     pending: "amber",
@@ -152,7 +154,7 @@ const MonitorCard = ({ monitor }: MonitorCardProps) => {
             <StatusIcon status={currentStatus} />
             <Text weight="medium">{monitor.name}</Text>
           </Flex>
-          <Badge color={statusColors[currentStatus] as any}>
+          <Badge color={statusColors[currentStatus]}>
             {statusText[currentStatus]}
           </Badge>
         </Flex>
@@ -190,11 +192,9 @@ const MonitorCard = ({ monitor }: MonitorCardProps) => {
 
         {/* 响应时间图表 */}
         <Box pt="2" style={{ width: "100%" }}>
-          <ResponseTimeChart
-            history={monitor.history}
-            height={150}
-            showTimeLabels={true}
-          />
+          <Suspense fallback={<div className="h-[190px] rounded-lg bg-muted/40" />}>
+            <ResponseTimeChart history={monitor.history} height={150} showTimeLabels />
+          </Suspense>
         </Box>
       </Flex>
     </Card>

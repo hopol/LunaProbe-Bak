@@ -2,15 +2,15 @@ import React, {
   createContext,
   useContext,
   useState,
-  useEffect,
+  useLayoutEffect,
   ReactNode,
 } from "react";
 import {
   login as apiLogin,
   register as apiRegister,
-  getCurrentUser,
 } from "../api/auth";
-import { getAllowNewUserRegistration } from "../api/settings"; // 新增
+import { getAllowNewUserRegistration } from "../api/settings";
+import api from "../api/client";
 import {
   User,
   LoginRequest,
@@ -21,56 +21,47 @@ import { useTranslation } from "react-i18next";
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+interface Session {
+  token: string;
+  user: User;
+}
+
+// 首次渲染就选定页面布局，授权仍由服务端检查。
+function readSession(): Session | null {
+  try {
+    const token = localStorage.getItem("token");
+    const stored = localStorage.getItem("user");
+    if (!token || !stored) return null;
+    const user = JSON.parse(stored);
+    if (!Number.isInteger(user?.id) || typeof user.username !== "string") return null;
+    return { token, user };
+  } catch {
+    return null;
+  }
+}
+
 export const AuthProvider: React.FC<{ children: ReactNode }> = ({
   children,
 }) => {
-  const [user, setUser] = useState<User | null>(null);
-  const [token, setToken] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [session, setSession] = useState(readSession);
   const { t } = useTranslation();
 
-  useEffect(() => {
-    // 从 localStorage 获取 token 和 user
-    const storedToken = localStorage.getItem("token");
-    const storedUser = localStorage.getItem("user");
-
-    if (storedToken && storedUser) {
-      setToken(storedToken);
-      setUser(JSON.parse(storedUser));
-      setIsLoading(false);
-    } else {
-      setIsLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    // 如果有 token，但没有 user，则获取用户信息
-    if (token && !user) {
-      fetchCurrentUser();
-    }
-  }, [token, user]);
-
-  const fetchCurrentUser = async () => {
-    try {
-      const response = await getCurrentUser();
-      if (response.success && response.user) {
-        setUser(response.user);
-        localStorage.setItem("user", JSON.stringify(response.user));
-      } else {
-        // 如果获取用户信息失败，清除 token 和 user
-        localStorage.removeItem("token");
-        localStorage.removeItem("user");
-        setToken(null);
-        setUser(null);
+  // 子页面首次请求会在 useEffect 中发出，需先注册响应拦截器。
+  useLayoutEffect(() => {
+    // 并发请求过期时只结束对应会话，由路由切换到登录页，不重新加载整个应用。
+    const interceptor = api.interceptors.response.use(undefined, error => {
+      if (error.response?.status === 401 && error.config?.url !== "/api/auth/login") {
+        const token = localStorage.getItem("token");
+        if (!token || error.config?.headers?.Authorization === `Bearer ${token}`) {
+          localStorage.removeItem("token");
+          localStorage.removeItem("user");
+          setSession(null);
+        }
       }
-    } catch (error) {
-      console.error(t("auth.error.fetchUser"), error);
-      localStorage.removeItem("token");
-      localStorage.removeItem("user");
-      setToken(null);
-      setUser(null);
-    }
-  };
+      return Promise.reject(error);
+    });
+    return () => api.interceptors.response.eject(interceptor);
+  }, []);
 
   const login = async (data: LoginRequest) => {
     try {
@@ -78,8 +69,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({
       if (response.success && response.token && response.user) {
         localStorage.setItem("token", response.token);
         localStorage.setItem("user", JSON.stringify(response.user));
-        setToken(response.token);
-        setUser(response.user);
+        setSession({ token: response.token, user: response.user });
       }
       return { success: response.success, message: response.message };
     } catch (error) {
@@ -106,18 +96,16 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({
   const logout = () => {
     localStorage.removeItem("token");
     localStorage.removeItem("user");
-    setToken(null);
-    setUser(null);
+    setSession(null);
     window.location.href = "/login";
   };
 
   return (
     <AuthContext.Provider
       value={{
-        user,
-        token,
-        isAuthenticated: !!token,
-        isLoading,
+        user: session?.user ?? null,
+        token: session?.token ?? null,
+        isAuthenticated: !!session,
         login,
         register,
         logout,

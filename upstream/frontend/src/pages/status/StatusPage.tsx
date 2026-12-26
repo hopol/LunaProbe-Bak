@@ -1,11 +1,9 @@
-import AppTheme from "../../components/AppTheme";
-import { useState, useEffect } from "react";
+import { lazy, Suspense, useState, useEffect } from "react";
 import { Box, Flex, Heading, Text, Grid } from "@radix-ui/themes";
 import { getStatusPageData } from "../../api/status";
-import AgentCard from "../../components/AgentCard";
 import MonitorCard from "../../components/MonitorCard";
 import AgentStatusBar from "../../components/AgentStatusBar";
-import LoadingSpinner from "../../components/LoadingSpinner";
+import { PagePending } from "@/components/PageOutlet";
 import { useTranslation } from "react-i18next";
 import {
   MonitorWithDailyStatsAndStatusHistory,
@@ -14,6 +12,9 @@ import {
 } from "../../types";
 import { getAgentMetrics } from "../../api/agents";
 import { useParams } from "react-router-dom";
+
+const AgentCard = lazy(() => import("../../components/AgentCard"));
+const cardPlaceholder = <div className="h-40 rounded-lg bg-muted/40" />;
 
 const StatusPage = () => {
   const { t } = useTranslation();
@@ -25,7 +26,7 @@ const StatusPage = () => {
     monitors: [],
     agents: [],
   });
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [pageTitle, setPageTitle] = useState<string>(t("statusPage.title"));
   const [pageDescription, setPageDescription] = useState<string>(
     t("statusPage.allOperational")
@@ -90,115 +91,88 @@ const StatusPage = () => {
   // 错误显示
   if (error) {
     return (
-      <AppTheme>
-        <Box>
-          <div className="page-container">
-            <Flex justify="center" align="center">
-              <Text size="3">{error}</Text>
-            </Flex>
-          </div>
-        </Box>
-      </AppTheme>
-    );
-  }
-
-  if (loading) {
-    return (
-      <AppTheme>
-        <Box>
-          <div className="page-container">
-            <Flex justify="center" align="center" direction="column" gap="3" style={{ minHeight: "400px" }}>
-              <LoadingSpinner />
-              <Text size="3" color="gray">{t("common.loading")}</Text>
-            </Flex>
-          </div>
-        </Box>
-      </AppTheme>
-    );
-  }
-
-  return (
-    <AppTheme>
       <Box>
-        <div className="mx-auto max-w-7xl px-4 pb-12 sm:px-8">
-          {/* 状态页标题区域 */}
-          <Flex
-            direction="column"
-            align="center"
-            justify="center"
-            py="7"
-            gap="5"
-          >
-            <img src="/logo.svg" alt="LunaProbe" width="56" height="56" />
-            <Heading size={{initial:"6",sm:"8"}} align="center">
-              {pageTitle}
-            </Heading>
-            <Text
-              size="5"
-              align="center"
-              className="whitespace-pre-wrap text-muted-foreground"
-            >
-              {pageDescription}
-            </Text>
+        <div className="page-container">
+          <Flex justify="center" align="center">
+            <Text size="3">{error}</Text>
           </Flex>
-
-          {/* 主机监控状态 */}
-          {data.agents.length > 0 && (
-            <Box py="6">
-              <Heading size="5" mb="4">
-                {t("statusPage.agentStatus")}
-              </Heading>
-              <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
-                {data.agents.map((agent) => (
-                  <div key={agent.id}>
-                    <div
-                      className="cursor-pointer transition hover:scale-[1.01]"
-                      onClick={() => handleAgentClick(agent)}
-                    >
-                      <AgentStatusBar
-                        latestMetric={agent.metrics}
-                        agent={agent as any}
-                      />
-                    </div>
-                    {/* 展开的详情区域 */}
-                    {selectedAgent?.id === agent.id && (
-                      <div className="mt-4">
-                        {cardLoading ? (
-                          <div className="flex items-center justify-center h-40">
-                            <LoadingSpinner />
-                          </div>
-                        ) : (
-                          <AgentCard
-                            agent={{
-                              ...selectedAgent,
-                              metrics: selectedAgentMetrics || [],
-                            }}
-                          />
-                        )}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </Box>
-          )}
-
-          {/* API服务状态 */}
-          {data.monitors.length > 0 && (
-            <Box py="6">
-              <Heading size="5" mb="4">
-                {t("statusPage.apiServices")}
-              </Heading>
-              <Grid columns={{ initial: "1" }} gap="4">
-                {data.monitors.map((monitor) => (
-                  <MonitorCard monitor={monitor} key={monitor.id} />
-                ))}
-              </Grid>
-            </Box>
-          )}
         </div>
       </Box>
-    </AppTheme>
+    );
+  }
+
+  if (loading) return <PagePending />;
+
+  return (
+    <Box>
+      <div className="mx-auto max-w-7xl px-4 pb-12 sm:px-8">
+        {/* 状态页标题区域 */}
+        <Flex
+          direction="column"
+          align="center"
+          justify="center"
+          py="7"
+          gap="5"
+        >
+          <img src="/logo.svg" alt="LunaProbe" width="56" height="56" />
+          <Heading size={{initial:"6",sm:"8"}} align="center">
+            {pageTitle}
+          </Heading>
+          <Text
+            size="5"
+            align="center"
+            className="whitespace-pre-wrap text-muted-foreground"
+          >
+            {pageDescription}
+          </Text>
+        </Flex>
+
+        {/* 主机监控状态 */}
+        {data.agents.length > 0 && (
+          <Box py="6">
+            <Heading size="5" mb="4">
+              {t("statusPage.agentStatus")}
+            </Heading>
+            <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {data.agents.map((agent) => (
+                <div key={agent.id}>
+                  <div
+                    className="cursor-pointer transition hover:scale-[1.01]"
+                    onClick={() => handleAgentClick(agent)}
+                  >
+                    <AgentStatusBar latestMetric={agent.metrics} agent={agent} />
+                  </div>
+                  {/* 展开的详情区域 */}
+                  {selectedAgent?.id === agent.id && (
+                    <div className="mt-4">
+                      <Suspense fallback={cardPlaceholder}>
+                        {cardLoading ? cardPlaceholder : (
+                          <AgentCard agent={{ ...selectedAgent, metrics: selectedAgentMetrics || [] }} />
+                        )}
+                      </Suspense>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </Box>
+        )}
+
+        {/* API服务状态 */}
+        {data.monitors.length > 0 && (
+          <Box py="6">
+            <Heading size="5" mb="4">
+              {t("statusPage.apiServices")}
+            </Heading>
+            <Grid columns={{ initial: "1" }} gap="4">
+              {data.monitors.map((monitor) => (
+                <MonitorCard monitor={monitor} key={monitor.id} />
+              ))}
+            </Grid>
+          </Box>
+        )}
+      </div>
+    </Box>
   );
 };
 

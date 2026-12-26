@@ -9,7 +9,7 @@ import { NotificationChannel } from "./notification";
 
 // ChannelSelector 组件类型
 export interface ChannelSelectorProps {
-  channels: NotificationChannel[];
+  channels: Pick<NotificationChannel, "id" | "name" | "type" | "enabled">[];
   selectedChannelIds: number[];
   onChange: (channelIds: number[]) => void;
   placeholder?: string;

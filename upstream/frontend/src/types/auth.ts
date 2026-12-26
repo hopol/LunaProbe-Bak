@@ -26,7 +26,6 @@ export interface AuthContextType {
   user: User | null;
   token: string | null;
   isAuthenticated: boolean;
-  isLoading: boolean;
   login: (data: LoginRequest) => Promise<{ success: boolean; message: string }>;
   register: (
     data: RegisterRequest

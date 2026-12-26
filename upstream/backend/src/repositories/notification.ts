@@ -1,3 +1,5 @@
+import { defaultTemplates } from "../../../shared/notificationTemplates";
+import { agentRules, monitorRules, subscriptionRules } from "../models/notification";
 import {
   NotificationChannel,
   NotificationTemplate,
@@ -11,8 +13,9 @@ import {
   notificationTemplates,
   notificationSettings,
   notificationHistory,
+  subscriptions,
 } from "../db/schema";
-import { eq, desc, asc, and, count, isNull, inArray } from "drizzle-orm";
+import { eq, desc, asc, and, count, isNull, inArray, or, sql, type SQL } from "drizzle-orm";
 
 // 获取指定用户的所有通知渠道
 export const getNotificationChannels = async (userId: number): Promise<
@@ -84,49 +87,51 @@ export const deleteNotificationChannel = async (
   userId: number
 ): Promise<boolean> => {
   try {
-    // 先删除通知历史记录表中的关联记录
-    await db
-      .delete(notificationHistory)
-      .where(eq(notificationHistory.channel_id, id));
+    if (!await getNotificationChannelById(id, userId)) return false;
 
-    // 再检查并更新属于该用户的通知设置中的channels列表
-    const allSettings = await db.select().from(notificationSettings).where(eq(notificationSettings.user_id, userId));
-
-    // 遍历所有设置，从channels列表中移除要删除的渠道ID
-    if (allSettings && allSettings.length > 0) {
-      for (const setting of allSettings) {
-        try {
-          const channelsList = JSON.parse(setting.channels || "[]");
-          const newChannelsList = channelsList.filter(
-            (channelId: number) => channelId !== id
-          );
-
-          // 如果列表变化了，更新数据库
-          if (JSON.stringify(channelsList) !== JSON.stringify(newChannelsList)) {
-            await db
-              .update(notificationSettings)
-              .set({
-                channels: JSON.stringify(newChannelsList),
-              })
-              .where(eq(notificationSettings.id, setting.id));
-          }
-        } catch (error) {
-          console.error("解析通知设置渠道列表出错:", error);
-        }
-      }
-    }
-
-    // 最后删除通知渠道本身
-    await db
-      .delete(notificationChannels)
-      .where(and(eq(notificationChannels.id, id), eq(notificationChannels.created_by, userId))); // 增加用户ID校验
-
-    return true; // 假设没有错误就是成功
+    // 独立订阅失去最后一个渠道时明确关闭，不能回退到全局渠道。
+    const channels = sql`json_extract(details, '$.notification.channels')`;
+    const remaining = sql`(SELECT json_group_array(value) FROM json_each(${channels}) WHERE value != ${id})`;
+    const settingsChannels = sql`CASE WHEN json_valid(channels) THEN channels ELSE '[]' END`;
+    const now = new Date().toISOString();
+    await db.batch([
+      db.delete(notificationHistory).where(eq(notificationHistory.channel_id, id)),
+      db.update(notificationSettings).set({
+        channels: sql`(SELECT json_group_array(value) FROM json_each(${settingsChannels}) WHERE value != ${id})`,
+        enabled: sql`CASE WHEN target_type = 'global-subscription' AND json_array_length(${settingsChannels}) = 1
+          THEN 0 ELSE enabled END`,
+        updated_at: now,
+      }).where(and(eq(notificationSettings.user_id, userId),
+        sql`${id} IN (SELECT value FROM json_each(${settingsChannels}))`)),
+      db.update(subscriptions).set({
+        details: sql`CASE WHEN json_array_length(${channels}) = 1
+          THEN json_set(details, '$.notification.channels', json('[]'), '$.notification.enabled', json('false'))
+          ELSE json_set(details, '$.notification.channels', json(${remaining})) END`,
+        revision: sql`revision + 1`,
+        updated_at: now,
+      }).where(and(eq(subscriptions.created_by, userId),
+        sql`${id} IN (SELECT value FROM json_each(${channels}))`)),
+      db.delete(notificationChannels).where(and(eq(notificationChannels.id, id), eq(notificationChannels.created_by, userId))),
+    ]);
+    return true;
   } catch (error) {
     console.error("删除通知渠道失败:", error);
     return false;
   }
 };
+
+// 未自定义的模板只从数据库读取身份和名称，标题与正文始终跟随当前版本。
+function resolveTemplate(row: typeof notificationTemplates.$inferSelect): NotificationTemplate {
+  const defaults = !row.is_custom && defaultTemplates.find(item => item.type === row.type);
+  return {
+    ...row,
+    is_default: Boolean(row.is_default),
+    subject: defaults ? defaults.subject : row.subject,
+    content: defaults ? defaults.content : row.content,
+    created_at: row.created_at ?? "",
+    updated_at: row.updated_at ?? "",
+  };
+}
 
 // 获取指定用户的所有通知模板
 export const getNotificationTemplates = async (userId: number): Promise<
@@ -140,7 +145,7 @@ export const getNotificationTemplates = async (userId: number): Promise<
       desc(notificationTemplates.is_default),
       asc(notificationTemplates.id)
     );
-  return result || [];
+  return result.map(resolveTemplate);
 };
 
 // 根据ID和用户ID获取通知模板
@@ -152,21 +157,23 @@ export const getNotificationTemplateById = async (
     .select()
     .from(notificationTemplates)
     .where(and(eq(notificationTemplates.id, id), eq(notificationTemplates.created_by, userId)));
-  return result[0];
+  return result[0] ? resolveTemplate(result[0]) : null;
 };
 
-// 创建通知模板 (保留不变, created_by 已包含用户信息)
+// 创建通知模板
 export const createNotificationTemplate = async (
   template: Omit<NotificationTemplate, "id" | "created_at" | "updated_at">
 ): Promise<number> => {
+  const defaults = template.is_custom ? undefined : defaultTemplates.find(item => item.type === template.type);
   const result = await db
     .insert(notificationTemplates)
     .values({
       name: template.name,
       type: template.type,
-      subject: template.subject,
-      content: template.content,
+      subject: defaults?.subject ?? template.subject,
+      content: defaults?.content ?? template.content,
       is_default: template.is_default ? 1 : 0,
+      is_custom: !defaults,
       created_by: template.created_by,
     })
     .returning();
@@ -192,12 +199,21 @@ export const updateNotificationTemplate = async (
     updateData.type = template.type;
   }
 
-  if (template.subject !== undefined) {
-    updateData.subject = template.subject;
-  }
-
-  if (template.content !== undefined) {
-    updateData.content = template.content;
+  if (template.is_custom !== undefined || template.subject !== undefined || template.content !== undefined) {
+    const existing = await getNotificationTemplateById(id, userId);
+    if (!existing) return false;
+    if (template.is_custom === false) {
+      const defaults = defaultTemplates.find(item => item.type === (template.type ?? existing.type));
+      if (!defaults) return false;
+      updateData.subject = defaults.subject;
+      updateData.content = defaults.content;
+      updateData.is_custom = false;
+    } else {
+      // 如果只提交了一项，另一项要保留当前有效文案，而非数据库中的旧版本。
+      updateData.subject = template.subject ?? existing.subject;
+      updateData.content = template.content ?? existing.content;
+      updateData.is_custom = true;
+    }
   }
 
   if (template.is_default !== undefined) {
@@ -208,6 +224,7 @@ export const updateNotificationTemplate = async (
     return true; // 没有需要更新的字段时视为成功
   }
 
+  updateData.updated_at = new Date().toISOString();
   const result = await db
     .update(notificationTemplates)
     .set(updateData)
@@ -230,59 +247,44 @@ export const deleteNotificationTemplate = async (
 
 
 // 获取指定用户的全局通知设置
-export const getGlobalSettings = async (userId: number): Promise<{
-  monitorSettings: NotificationSettings | null;
-  agentSettings: NotificationSettings | null;
-}> => {
-  const monitorSettings = await db
-    .select()
-    .from(notificationSettings)
-    .where(and(eq(notificationSettings.target_type, "global-monitor"), eq(notificationSettings.user_id, userId)));
-
-  const agentSettings = await db
-    .select()
-    .from(notificationSettings)
-    .where(and(eq(notificationSettings.target_type, "global-agent"), eq(notificationSettings.user_id, userId)));
-
+export const getGlobalSettings = async (userId: number) => {
+  const rows: NotificationSettings[] = await db.select().from(notificationSettings)
+    .where(and(eq(notificationSettings.user_id, userId),
+      inArray(notificationSettings.target_type, ["global-monitor", "global-agent", "global-subscription"])))
+    .orderBy(asc(notificationSettings.id));
   return {
-    monitorSettings: monitorSettings[0],
-    agentSettings: agentSettings[0],
+    monitorSettings: rows.find(row => row.target_type === "global-monitor") ?? null,
+    agentSettings: rows.find(row => row.target_type === "global-agent") ?? null,
+    subscriptionSettings: rows.find(row => row.target_type === "global-subscription") ?? null,
   };
 };
 
-// 获取指定用户的特定对象的通知设置
-export const getSpecificSettings = async (
-  userId: number,
-  targetType: "monitor" | "agent",
-  targetId?: number
-): Promise<NotificationSettings[]> => {
-  if (targetId !== undefined) {
-    return await db
-      .select()
-      .from(notificationSettings)
-      .where(
-        and(
-          eq(notificationSettings.target_type, targetType),
-          eq(notificationSettings.target_id, targetId),
-          eq(notificationSettings.user_id, userId)
-        )
-      );
-  }
-  return await db
-    .select()
-    .from(notificationSettings)
-    .where(and(eq(notificationSettings.target_type, targetType), eq(notificationSettings.user_id, userId)));
-};
+// 启用的单项规则（包括静音规则）优先；旧版未启用的单项规则仍跟随全局。
+export function effectiveRuleId(userId: number | SQL, type: "monitor" | "agent", id: number | SQL) {
+  return sql`(
+    SELECT id FROM ${notificationSettings}
+    WHERE user_id = ${userId} AND (
+      (target_type = ${type} AND target_id = ${id} AND enabled = 1)
+      OR target_type = ${"global-" + type}
+    )
+    ORDER BY (target_type = ${type}) DESC, id LIMIT 1
+  )`;
+}
 
+export async function effectiveSettings(userId: number, type: "monitor" | "agent", id: number): Promise<NotificationSettings | undefined> {
+  const [row] = await db.select().from(notificationSettings)
+    .where(eq(notificationSettings.id, effectiveRuleId(userId, type, id)));
+  return row?.enabled ? row : undefined;
+}
 
 // 创建或更新通知设置
 export const createOrUpdateSettings = async (
   settings: Omit<NotificationSettings, "id" | "created_at" | "updated_at">
 ): Promise<number> => {
-  // 确保target_id为0时使用isNull，否则使用eq
+  // 初始化数据使用 NULL，创建账号时使用 0。两者都是全局设置。
   const condition =
     settings.target_id === 0
-      ? isNull(notificationSettings.target_id)
+      ? or(isNull(notificationSettings.target_id), eq(notificationSettings.target_id, 0))
       : eq(notificationSettings.target_id, settings.target_id);
   // 先检查是否已存在相同的设置
   const existingSettings = await db
@@ -290,7 +292,7 @@ export const createOrUpdateSettings = async (
     .from(notificationSettings)
     .where(
       and(eq(notificationSettings.target_type, settings.target_type), eq(notificationSettings.user_id, settings.user_id), condition)
-    );
+    ).orderBy(asc(notificationSettings.id)).limit(1);
 
   if (existingSettings.length > 0) {
     const existingSetting = existingSettings[0];
@@ -312,7 +314,7 @@ export const createOrUpdateSettings = async (
         updated_at: new Date().toISOString(),
       })
       .where(eq(notificationSettings.id, existingSetting.id));
-    return existingSettings.id;
+    return existingSetting.id;
   } else {
     // 如果不存在则创建
     const result = await db
@@ -417,105 +419,17 @@ export const getNotificationHistory = async (filter: {
 
 // 获取指定用户的完整通知配置
 export const getNotificationConfig = async (userId: number): Promise<NotificationConfig> => {
-  // 获取所有渠道
-  const channels = await getNotificationChannels(userId);
-
-  // 获取所有模板
-  const templates = await getNotificationTemplates(userId);
-
-  // 获取全局设置
-  const globalSettings = await getGlobalSettings(userId);
-
-  // 获取特定监控项设置
-  const monitorSettings = await getSpecificSettings(userId, "monitor");
-
-  // 获取特定客户端设置
-  const agentSettings = await getSpecificSettings(userId, "agent");
-
-  // 构建通知配置
-  const config: NotificationConfig = {
-    channels: channels,
-    templates: templates,
+  const [channels, templates, global] = await Promise.all([
+    getNotificationChannels(userId), getNotificationTemplates(userId), getGlobalSettings(userId),
+  ]);
+  return {
+    channels, templates,
     settings: {
-      monitors: {
-        enabled: false,
-        onDown: false,
-        onRecovery: false,
-        channels: [],
-      },
-      agents: {
-        enabled: false,
-        onOffline: false,
-        onRecovery: false,
-        onCpuThreshold: false,
-        cpuThreshold: 90,
-        onMemoryThreshold: false,
-        memoryThreshold: 85,
-        onDiskThreshold: false,
-        diskThreshold: 90,
-        channels: [],
-      },
-      specificMonitors: {},
-      specificAgents: {},
+      monitors: monitorRules(global.monitorSettings),
+      agents: agentRules(global.agentSettings),
+      subscriptions: subscriptionRules(global.subscriptionSettings),
     },
   };
-
-  // 如果找到全局设置，应用到配置对象
-  if (globalSettings.monitorSettings) {
-    config.settings.monitors = {
-      enabled: globalSettings.monitorSettings.enabled,
-      onDown: globalSettings.monitorSettings.on_down,
-      onRecovery: globalSettings.monitorSettings.on_recovery,
-      channels: JSON.parse(globalSettings.monitorSettings.channels || "[]"),
-    };
-  }
-
-  if (globalSettings.agentSettings) {
-    config.settings.agents = {
-      enabled: globalSettings.agentSettings.enabled,
-      onOffline: globalSettings.agentSettings.on_offline,
-      onRecovery: globalSettings.agentSettings.on_recovery,
-      onCpuThreshold: globalSettings.agentSettings.on_cpu_threshold,
-      cpuThreshold: globalSettings.agentSettings.cpu_threshold,
-      onMemoryThreshold: globalSettings.agentSettings.on_memory_threshold,
-      memoryThreshold: globalSettings.agentSettings.memory_threshold,
-      onDiskThreshold: globalSettings.agentSettings.on_disk_threshold,
-      diskThreshold: globalSettings.agentSettings.disk_threshold,
-      channels: JSON.parse(globalSettings.agentSettings.channels || "[]"),
-    };
-  }
-
-  // 处理特定监控项设置
-  for (const setting of monitorSettings) {
-    const monitorId = setting.target_id!.toString();
-
-    config.settings.specificMonitors[monitorId] = {
-      enabled: setting.enabled,
-      onDown: setting.on_down,
-      onRecovery: setting.on_recovery,
-      channels: JSON.parse(setting.channels),
-    };
-  }
-
-  // 处理特定客户端设置
-  for (const setting of agentSettings) {
-    const agentId = setting.target_id!.toString();
-
-    config.settings.specificAgents[agentId] = {
-      enabled: setting.enabled,
-      onOffline: setting.on_offline,
-      onRecovery: setting.on_recovery,
-      onCpuThreshold: setting.on_cpu_threshold,
-      cpuThreshold: setting.cpu_threshold,
-      onMemoryThreshold: setting.on_memory_threshold,
-      memoryThreshold: setting.memory_threshold,
-      onDiskThreshold: setting.on_disk_threshold,
-      diskThreshold: setting.disk_threshold,
-      channels: JSON.parse(setting.channels),
-    };
-  }
-
-  return config;
 };
 
 /**

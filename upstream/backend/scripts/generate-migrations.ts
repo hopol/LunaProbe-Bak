@@ -44,7 +44,7 @@ async function generateMigrations() {
 
     return {
       name: file,
-      content: modifiedContent.replace(/`/g, '\\`') // 转义反引号
+      content: modifiedContent.replace(/`|\$\{/g, token => '\\' + token), // 保留 SQL 中的反引号和通知模板占位符
     };
   });
 

@@ -1,10 +1,9 @@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui";
-import { Suspense } from "react";
-import { Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { Navigate, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { Bell, DatabaseBackup, PanelsTopLeft, Users, UserRound } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "../../providers/AuthProvider";
-import LoadingSpinner from "../../components/LoadingSpinner";
+import PageOutlet from "../../components/PageOutlet";
 
 const sections = [
   { path: "notifications", label: "navbar.notifications", icon: Bell },
@@ -15,11 +14,10 @@ const sections = [
 ];
 
 export default function Settings() {
-  const { user, isLoading } = useAuth();
+  const { user } = useAuth();
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const { t } = useTranslation();
-  if (isLoading) return <LoadingSpinner />;
   if (!user) return <Navigate to="/login" replace />;
   const visible = sections.filter(item => !item.admin || user.role === "admin");
   const section = pathname.split("/")[2];
@@ -57,7 +55,7 @@ export default function Settings() {
         </div>
       </aside>
       <section className="settings-panel min-w-0">
-        <Suspense fallback={<LoadingSpinner />}><Outlet /></Suspense>
+        <PageOutlet />
       </section>
     </div>
   );

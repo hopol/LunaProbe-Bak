@@ -29,5 +29,5 @@
       "@/*": ["./src/*"] // 将 @/* 解析到 frontend/src/*
     }
   },
-  "include": ["src", "../shared/countries.json"]
+  "include": ["src", "../shared/countries.json", "../shared/*.ts"]
 }

@@ -9,7 +9,7 @@ import api from "@/api/client";
 import { getAgent } from "@/api/agents";
 import { Button, Card, Input, Textarea } from "@/components/ui";
 import { cn } from "@/lib/utils";
-import LoadingSpinner from "@/components/LoadingSpinner";
+import { PagePending } from "@/components/PageOutlet";
 import { useAuth } from "@/providers/AuthProvider";
 import type { Agent } from "@/types/agents";
 import { SSHSession } from "@/vendor/edgessh/session";
@@ -183,7 +183,7 @@ export default function AgentTerminal() {
   }
 
   if (user?.role !== "admin") return <p>{t("ssh.denied")}</p>;
-  if (!agent) return error ? <p>{t(error)}</p> : <LoadingSpinner />;
+  if (!agent) return error ? <p>{t(error)}</p> : <PagePending />;
   return (
     <section ref={panel} className={cn(
       phase === "login" ? "space-y-4" : "ssh-session",

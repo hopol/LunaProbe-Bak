@@ -1,4 +1,7 @@
 import { issueTerminalTicket } from "./terminal";
+import { z } from "zod";
+import { dueDate } from "../models/renewal";
+import { extendRenewal } from "../repositories/agent";
 import { requestLocation } from "../utils/location";
 import { Hono } from "hono";
 import { AppEnv } from "../models/db";
@@ -22,6 +25,18 @@ const agents = new Hono<{
 }>();
 
 agents.post("/:id/ssh", issueTerminalTicket);
+
+agents.put("/:id/renewal", async c => {
+  const id = Number(c.req.param("id"));
+  const result = z.object({ previous: dueDate, due: dueDate })
+    .safeParse(await c.req.json().catch(() => null));
+  if (!Number.isSafeInteger(id) || !result.success || result.data.due <= result.data.previous) {
+    return c.json({ success: false, message: "新到期日必须晚于原日期" }, 400);
+  }
+  const changed = await extendRenewal(id, c.get("jwtPayload").id, result.data.previous, result.data.due);
+  if (!changed) return c.json({ success: false, message: "主机信息已变更，请刷新" }, 409);
+  return c.json({ success: true });
+});
 
 // 获取所有客户端
 agents.get("/", async (c) => {

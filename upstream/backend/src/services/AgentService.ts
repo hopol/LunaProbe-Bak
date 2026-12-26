@@ -1,8 +1,10 @@
 import { manualLocation, type AgentLocation } from "../utils/location";
 import { Bindings } from "../models/db";
 import type { Agent } from "../models/agent";
+import { renewalSchema } from "../models/renewal";
 import * as AgentRepository from "../repositories";
 import { generateToken, verifyToken } from "../utils/jwt";
+import { itemRuleStatements } from "../repositories/alertRules";
 import { handleAgentStatusNotification, handleAgentThresholdNotification } from "../jobs/agent-task";
 
 /**
@@ -131,6 +133,8 @@ export async function updateAgentService(
   userId: number,
   agentId: number,
   updateData: {
+    notification?: unknown;
+    renewal?: unknown;
     geo_override?: unknown;
     name?: string;
     hostname?: string;
@@ -155,6 +159,11 @@ export async function updateAgentService(
     }
 
     const changes: Partial<Agent> = {};
+    if (updateData.renewal !== undefined) {
+      const parsed = renewalSchema.nullable().safeParse(updateData.renewal);
+      if (!parsed.success) return { success: false, message: "续费信息无效", status: 400 };
+      changes.renewal = parsed.data;
+    }
     if (updateData.geo_override !== undefined) {
       const parsed = manualLocation.nullable().safeParse(updateData.geo_override);
       if (!parsed.success) return { success: false, message: "位置数据无效", status: 400 };
@@ -165,7 +174,12 @@ export async function updateAgentService(
     for (const field of ["hostname", "os", "version", "status", "remark"] as const) {
       if (updateData[field] !== undefined) changes[field] = updateData[field] ?? null;
     }
-    const { token, ...updatedAgent } = await AgentRepository.updateAgent(agentId, changes);
+    const statements = await itemRuleStatements(userId, "agent", agentId, updateData.notification);
+    if (!statements) return { success: false, message: "通知设置无效", status: 400 };
+    if (!Object.keys(changes).length && !statements.length) {
+      return { success: false, message: "缺少需要更新的字段", status: 400 };
+    }
+    const { token, ...updatedAgent } = await AgentRepository.updateAgent(agentId, changes, statements);
 
     return {
       success: true,
@@ -378,7 +392,7 @@ export async function updateAgentStatusService(
       network_metrics: JSON.stringify(item?.network || []),
     }));
 
-    const { recovered } = await AgentRepository.recordAgentReport(agent.id, {
+    const { recovered, previousDisks } = await AgentRepository.recordAgentReport(agent.id, {
       ...info,
       ip_addresses: JSON.stringify(info.ip_addresses),
       ...(location ? { geo_auto: location } : {}),
@@ -390,19 +404,13 @@ export async function updateAgentStatusService(
       else await notification;
     }
 
-    // 取出 metrics中的最新一条数据用于通知
-    const latestMetric = metrics[metrics.length - 1];
-    await handleAgentThresholdNotification(
-      agent.id,
-      "cpu",
-      latestMetric.cpu_usage
+    const latest = metrics[metrics.length - 1];
+    const thresholdCheck = handleAgentThresholdNotification(
+      { ...agent, hostname: info.hostname, os: info.os, ip_addresses: JSON.stringify(info.ip_addresses) },
+      latest.cpu_usage, latest.memory_usage_rate, latest.disk_metrics, previousDisks,
     );
-
-    await handleAgentThresholdNotification(
-      agent.id,
-      "memory",
-      latestMetric.memory_usage_rate
-    );
+    if (waitUntil) waitUntil(thresholdCheck);
+    else await thresholdCheck;
 
     return {
       agentId: agent.id,

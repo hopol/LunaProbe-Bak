@@ -59,29 +59,31 @@ jobs:
       - name: Build
         run: pnpm run build
 
-      # 第七步：配置 Wrangler 的 toml 文件
-      # 这是关键的一步，在部署前动态地将占位符替换为真实的 secrets 值
-      - name: Configure Wrangler
-        run: |
-          # 使用 sed 命令在 wrangler.toml 文件中查找并替换 D1 数据库 ID 的占位符
-          sed -i "s/\${D1_DATABASE_ID}/${D1_DATABASE_ID}/g" wrangler.toml
-          # 使用 sed 命令在 wrangler.toml 文件中查找并替换 D1 数据库名称的占位符
-          sed -i "s/\${D1_DATABASE_NAME}/${D1_DATABASE_NAME}/g" wrangler.toml
-        env:
-          # 从 GitHub Secrets 中读取 D1 数据库 ID 和名称，并将其作为环境变量注入到此步骤中
-          D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
-          D1_DATABASE_NAME: ${{ secrets.D1_DATABASE_NAME }}
-
       - name: Check Worker secrets and deploy to Cloudflare
         shell: bash
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
+          D1_DATABASE_NAME: ${{ secrets.D1_DATABASE_NAME }}
         run: |
           if [[ -z "$CLOUDFLARE_API_TOKEN" || -z "$CLOUDFLARE_ACCOUNT_ID" ]]; then
             echo "Cloudflare credentials not found, skipping deployment."
             exit 0
           fi
+
+          # Actions 部署必须绑定指定的数据库，不能回退到一键部署的模板值。
+          uuid='^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$'
+          if [[ ! "$D1_DATABASE_ID" =~ $uuid || "$D1_DATABASE_ID" == "00000000-0000-0000-0000-000000000000" ||
+                ! "$D1_DATABASE_NAME" =~ ^[a-zA-Z0-9_-]+$ ]]; then
+            echo "::error::Check D1_DATABASE_ID and D1_DATABASE_NAME in repository secrets."
+            exit 1
+          fi
+          sed -i \
+            -e "s/^database_id = .*/database_id = \"$D1_DATABASE_ID\"/" \
+            -e "s/^database_name = .*/database_name = \"$D1_DATABASE_NAME\"/" wrangler.toml
+          grep -Fxq "database_id = \"$D1_DATABASE_ID\"" wrangler.toml
+          grep -Fxq "database_name = \"$D1_DATABASE_NAME\"" wrangler.toml
 
           # 只检查 Secret 名称。密钥值始终保存在 Cloudflare，不经过 GitHub。
           if ! pnpm exec wrangler secret list --format json |

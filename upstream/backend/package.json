@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev --test-scheduled --ip 0.0.0.0 --port 8080",
-    "build": "tsc && pnpm run generate:migrations",
+    "build": "pnpm run generate:migrations && tsc",
     "deploy": "wrangler deploy",
     "db:generate": "drizzle-kit generate",
     "generate:migrations": "tsx scripts/generate-migrations.ts"

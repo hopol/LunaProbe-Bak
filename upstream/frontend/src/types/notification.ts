@@ -1,3 +1,5 @@
+import type { GlobalRules } from "../../../shared/notifications";
+
 // 通知渠道类型定义
 export interface NotificationChannel {
   id: number;
@@ -18,6 +20,7 @@ export interface NotificationTemplate {
   subject: string;
   content: string;
   isDefault: boolean;
+  isCustom: boolean;
   createdBy?: number;
   createdAt?: string;
   updatedAt?: string;
@@ -27,46 +30,5 @@ export interface NotificationTemplate {
 export interface NotificationConfig {
   channels: NotificationChannel[];
   templates: NotificationTemplate[];
-  settings: {
-    monitors: {
-      enabled: boolean;
-      onDown: boolean;
-      onRecovery: boolean;
-      channels: number[];
-    };
-    agents: {
-      enabled: boolean;
-      onOffline: boolean;
-      onRecovery: boolean;
-      onCpuThreshold: boolean;
-      cpuThreshold: number;
-      onMemoryThreshold: boolean;
-      memoryThreshold: number;
-      onDiskThreshold: boolean;
-      diskThreshold: number;
-      channels: number[];
-    };
-    specificMonitors: {
-      [monitorId: string]: {
-        enabled: boolean;
-        onDown: boolean;
-        onRecovery: boolean;
-        channels: number[];
-      };
-    };
-    specificAgents: {
-      [agentId: string]: {
-        enabled: boolean;
-        onOffline: boolean;
-        onRecovery: boolean;
-        onCpuThreshold: boolean;
-        cpuThreshold: number;
-        onMemoryThreshold: boolean;
-        memoryThreshold: number;
-        onDiskThreshold: boolean;
-        diskThreshold: number;
-        channels: number[];
-      };
-    };
-  };
+  settings: GlobalRules;
 }

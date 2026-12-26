@@ -1,3 +1,5 @@
+import { isAxiosError } from "axios";
+import type { ItemNotifications } from "../../../shared/notifications";
 import api from "./client";
 import type {
   NotificationChannel,
@@ -23,6 +25,7 @@ type BackendNotificationTemplate = {
   subject: string;
   content: string;
   is_default: number | boolean;
+  is_custom: number | boolean;
   created_by?: number;
   created_at?: string;
   updated_at?: string;
@@ -78,39 +81,6 @@ const normalizeBoolean = (value: unknown, fallback = false): boolean => {
   return fallback;
 };
 
-const normalizeNumber = (value: unknown, fallback: number): number => {
-  const num = Number(value);
-  return Number.isFinite(num) ? num : fallback;
-};
-
-const normalizeChannelIds = (value: unknown): number[] => {
-  if (!value) {
-    return [];
-  }
-
-  if (typeof value === "string") {
-    try {
-      const parsed = JSON.parse(value);
-      if (Array.isArray(parsed)) {
-        return parsed
-          .map((item) => Number(item))
-          .filter((item) => Number.isInteger(item));
-      }
-    } catch (error) {
-      console.error("解析通知渠道ID列表失败:", error);
-      return [];
-    }
-  }
-
-  if (Array.isArray(value)) {
-    return value
-      .map((item) => Number(item))
-      .filter((item) => Number.isInteger(item));
-  }
-
-  return [];
-};
-
 const transformChannel = (
   channel: BackendNotificationChannel
 ): NotificationChannel => ({
@@ -133,136 +103,11 @@ const transformTemplate = (
   subject: template.subject,
   content: template.content,
   isDefault: normalizeBoolean(template.is_default, false),
+  isCustom: normalizeBoolean(template.is_custom, true),
   createdBy: template.created_by,
   createdAt: template.created_at,
   updatedAt: template.updated_at,
 });
-
-const normalizeSettings = (settings: any): NotificationSettings => {
-  const normalized: NotificationSettings = {
-    monitors: {
-      enabled: false,
-      onDown: false,
-      onRecovery: false,
-      channels: [],
-    },
-    agents: {
-      enabled: false,
-      onOffline: false,
-      onRecovery: false,
-      onCpuThreshold: false,
-      cpuThreshold: 90,
-      onMemoryThreshold: false,
-      memoryThreshold: 85,
-      onDiskThreshold: false,
-      diskThreshold: 90,
-      channels: [],
-    },
-    specificMonitors: {},
-    specificAgents: {},
-  };
-
-  if (!settings) {
-    return normalized;
-  }
-
-  if (settings.monitors) {
-    normalized.monitors = {
-      enabled: normalizeBoolean(settings.monitors.enabled),
-      onDown: normalizeBoolean(settings.monitors.onDown ?? settings.monitors.on_down),
-      onRecovery: normalizeBoolean(
-        settings.monitors.onRecovery ?? settings.monitors.on_recovery
-      ),
-      channels: normalizeChannelIds(settings.monitors.channels),
-    };
-  }
-
-  if (settings.agents) {
-    normalized.agents = {
-      enabled: normalizeBoolean(settings.agents.enabled),
-      onOffline: normalizeBoolean(settings.agents.onOffline ?? settings.agents.on_offline),
-      onRecovery: normalizeBoolean(
-        settings.agents.onRecovery ?? settings.agents.on_recovery
-      ),
-      onCpuThreshold: normalizeBoolean(
-        settings.agents.onCpuThreshold ?? settings.agents.on_cpu_threshold
-      ),
-      cpuThreshold: normalizeNumber(settings.agents.cpuThreshold ?? settings.agents.cpu_threshold, 90),
-      onMemoryThreshold: normalizeBoolean(
-        settings.agents.onMemoryThreshold ?? settings.agents.on_memory_threshold
-      ),
-      memoryThreshold: normalizeNumber(
-        settings.agents.memoryThreshold ?? settings.agents.memory_threshold,
-        85
-      ),
-      onDiskThreshold: normalizeBoolean(
-        settings.agents.onDiskThreshold ?? settings.agents.on_disk_threshold
-      ),
-      diskThreshold: normalizeNumber(
-        settings.agents.diskThreshold ?? settings.agents.disk_threshold,
-        90
-      ),
-      channels: normalizeChannelIds(settings.agents.channels),
-    };
-  }
-
-  if (settings.specificMonitors) {
-    Object.entries(settings.specificMonitors).forEach(
-      ([monitorId, monitorSetting]: [string, any]) => {
-        normalized.specificMonitors[monitorId] = {
-          enabled: normalizeBoolean(monitorSetting?.enabled),
-          onDown: normalizeBoolean(
-            monitorSetting?.onDown ?? monitorSetting?.on_down
-          ),
-          onRecovery: normalizeBoolean(
-            monitorSetting?.onRecovery ?? monitorSetting?.on_recovery
-          ),
-          channels: normalizeChannelIds(monitorSetting?.channels),
-        };
-      }
-    );
-  }
-
-  if (settings.specificAgents) {
-    Object.entries(settings.specificAgents).forEach(
-      ([agentId, agentSetting]: [string, any]) => {
-        normalized.specificAgents[agentId] = {
-          enabled: normalizeBoolean(agentSetting?.enabled),
-          onOffline: normalizeBoolean(
-            agentSetting?.onOffline ?? agentSetting?.on_offline
-          ),
-          onRecovery: normalizeBoolean(
-            agentSetting?.onRecovery ?? agentSetting?.on_recovery
-          ),
-          onCpuThreshold: normalizeBoolean(
-            agentSetting?.onCpuThreshold ?? agentSetting?.on_cpu_threshold
-          ),
-          cpuThreshold: normalizeNumber(
-            agentSetting?.cpuThreshold ?? agentSetting?.cpu_threshold,
-            normalized.agents.cpuThreshold
-          ),
-          onMemoryThreshold: normalizeBoolean(
-            agentSetting?.onMemoryThreshold ?? agentSetting?.on_memory_threshold
-          ),
-          memoryThreshold: normalizeNumber(
-            agentSetting?.memoryThreshold ?? agentSetting?.memory_threshold,
-            normalized.agents.memoryThreshold
-          ),
-          onDiskThreshold: normalizeBoolean(
-            agentSetting?.onDiskThreshold ?? agentSetting?.on_disk_threshold
-          ),
-          diskThreshold: normalizeNumber(
-            agentSetting?.diskThreshold ?? agentSetting?.disk_threshold,
-            normalized.agents.diskThreshold
-          ),
-          channels: normalizeChannelIds(agentSetting?.channels),
-        };
-      }
-    );
-  }
-
-  return normalized;
-};
 
 // 获取完整的通知配置
 export const getNotificationConfig =
@@ -274,7 +119,7 @@ export const getNotificationConfig =
         data?: {
           channels?: BackendNotificationChannel[];
           templates?: BackendNotificationTemplate[];
-          settings?: any;
+          settings: NotificationSettings;
         };
       }>("/api/notifications");
 
@@ -305,7 +150,7 @@ export const getNotificationConfig =
         data: {
           channels,
           templates,
-          settings: normalizeSettings(backendData.settings),
+          settings: backendData.settings,
         },
       };
     } catch (error) {
@@ -379,115 +224,36 @@ export const getNotificationTemplates = async (): Promise<{
   }
 };
 
-// 保存通知设置
-export const saveNotificationSettings = async (
-  settings: NotificationSettings
-): Promise<{
-  success: boolean;
-  message?: string;
-}> => {
+export async function saveNotificationSettings(settings: NotificationSettings) {
+  await api.put("/api/notifications/settings", settings);
+}
+
+export async function getItemNotifications(type: "monitor" | "agent", id: number) {
+  const response = await api.get<ItemNotifications>("/api/notifications/settings/" + type + "/" + id);
+  return response.data;
+}
+
+export type ChannelTestResult = "sent" | "invalid" | "expired" | "timeout" | "failed" | "network";
+
+export async function testNotificationChannel(
+  channel: Pick<NotificationChannel, "type" | "config">,
+  language: string
+): Promise<ChannelTestResult> {
   try {
-    // 创建一个请求队列，用于批量保存设置
-    const saveRequests: Promise<any>[] = [];
-
-    // 转换全局监控设置
-    const monitorSettings = {
-      target_type: "global-monitor",
-      enabled: settings.monitors.enabled,
-      on_down: settings.monitors.onDown,
-      on_recovery: settings.monitors.onRecovery,
-      channels: JSON.stringify(settings.monitors.channels),
-    };
-
-    saveRequests.push(api.post("/api/notifications/settings", monitorSettings));
-
-    // 转换全局客户端设置
-    const agentSettings = {
-      target_type: "global-agent",
-      enabled: settings.agents.enabled,
-      on_offline: settings.agents.onOffline,
-      on_recovery: settings.agents.onRecovery,
-      on_cpu_threshold: settings.agents.onCpuThreshold,
-      cpu_threshold: settings.agents.cpuThreshold,
-      on_memory_threshold: settings.agents.onMemoryThreshold,
-      memory_threshold: settings.agents.memoryThreshold,
-      on_disk_threshold: settings.agents.onDiskThreshold,
-      disk_threshold: settings.agents.diskThreshold,
-      channels: JSON.stringify(settings.agents.channels),
-    };
-
-    saveRequests.push(api.post("/api/notifications/settings", agentSettings));
-
-    // 处理特定监控设置
-    for (const monitorId in settings.specificMonitors) {
-      const monitorSetting = settings.specificMonitors[monitorId];
-
-      const specificMonitorSettings = {
-        target_type: "monitor",
-        target_id: parseInt(monitorId),
-        enabled: monitorSetting.enabled,
-        on_down: monitorSetting.onDown,
-        on_recovery: monitorSetting.onRecovery,
-        channels: JSON.stringify(monitorSetting.channels),
-      };
-
-      saveRequests.push(
-        api.post("/api/notifications/settings", specificMonitorSettings)
-      );
-    }
-
-    // 处理特定客户端设置
-    for (const agentId in settings.specificAgents) {
-      const agentSetting = settings.specificAgents[agentId];
-
-      const specificAgentSettings = {
-        target_type: "agent",
-        target_id: parseInt(agentId),
-        enabled: agentSetting.enabled,
-        on_offline: agentSetting.onOffline,
-        on_recovery: agentSetting.onRecovery,
-        on_cpu_threshold: agentSetting.onCpuThreshold,
-        cpu_threshold: agentSetting.cpuThreshold,
-        on_memory_threshold: agentSetting.onMemoryThreshold,
-        memory_threshold: agentSetting.memoryThreshold,
-        on_disk_threshold: agentSetting.onDiskThreshold,
-        disk_threshold: agentSetting.diskThreshold,
-        channels: JSON.stringify(agentSetting.channels),
-      };
-
-      saveRequests.push(
-        api.post("/api/notifications/settings", specificAgentSettings)
-      );
-    }
-
-    // 并行执行所有保存请求
-    const results = await Promise.all(saveRequests);
-
-    // 检查是否有任何请求失败
-    const failedRequests = results.filter(
-      (response) => !response.data?.success
-    );
-
-    if (failedRequests.length > 0) {
-      console.error("部分通知设置保存失败:", failedRequests);
-      return {
-        success: false,
-        message: "部分通知设置保存失败",
-      };
-    }
-
-    return {
-      success: true,
-      message: "通知设置保存成功",
-    };
+    const response = await api.post<{ success: boolean }>("/api/notifications/channels/test", channel, {
+      params: { lang: language.startsWith("en") ? "en" : "zh" },
+      timeout: 15000,
+      validateStatus: () => true,
+    });
+    if (response.status === 400) return "invalid";
+    if (response.status === 401) return "expired";
+    if (response.status === 504) return "timeout";
+    return response.status === 200 && response.data?.success ? "sent" : "failed";
   } catch (error) {
-    console.error("保存通知设置失败:", error);
-    return {
-      success: false,
-      message: "保存通知设置失败",
-    };
+    // 请求配置中包含密钥，不记录 Axios 错误对象。
+    return isAxiosError(error) && error.code === "ECONNABORTED" ? "timeout" : "network";
   }
-};
+}
 
 // 创建通知渠道
 export const createNotificationChannel = async (
@@ -588,6 +354,7 @@ export const createNotificationTemplate = async (
       subject: template.subject,
       content: template.content,
       is_default: template.isDefault,
+      is_custom: template.isCustom,
     };
 
     const response = await api.post<{
@@ -626,6 +393,7 @@ export const updateNotificationTemplate = async (
     if (template.type !== undefined) payload.type = template.type;
     if (template.subject !== undefined) payload.subject = template.subject;
     if (template.content !== undefined) payload.content = template.content;
+    if (template.isCustom !== undefined) payload.is_custom = template.isCustom;
     if (template.isDefault !== undefined) {
       payload.is_default = template.isDefault;
     }

@@ -11,8 +11,9 @@ crons = ["* * * * *"]
 
 [[d1_databases]]
 binding = "DB"
-database_name = "${D1_DATABASE_NAME}" # 使用占位符
-database_id = "${D1_DATABASE_ID}" # 使用占位符
+# Cloudflare 部署按钮会写入新数据库的信息；GitHub Actions 使用仓库密钥。
+database_name = "lunaprobe-db"
+database_id = "00000000-0000-0000-0000-000000000000"
 
 [assets]
 binding = "ASSETS"

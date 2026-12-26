@@ -10,15 +10,18 @@ interface ResourceFiltersProps {
   query: string;
   onQueryChange: (query: string) => void;
   placeholder: string;
+  toolbar?: ReactNode;
   children?: ReactNode;
 }
 
 export default function ResourceFilters({
-  options, status, onStatusChange, query, onQueryChange, placeholder, children,
+  options, status, onStatusChange, query, onQueryChange, placeholder, toolbar, children,
 }: ResourceFiltersProps) {
   const { t } = useTranslation();
   return (
-    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+    <div className={toolbar
+      ? "flex flex-wrap items-center gap-x-4 gap-y-2 sm:gap-y-1"
+      : "flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"}>
       <div role="group" aria-label={t("common.status")}
         className="flex w-full flex-wrap gap-1 rounded-xl border bg-card p-1 sm:w-auto sm:shrink-0">
         {options.map(({ value, label, count, dot }) => (
@@ -33,7 +36,9 @@ export default function ResourceFilters({
           </button>
         ))}
       </div>
-      <div className="flex min-w-0 grow items-center justify-end gap-2 sm:ml-auto sm:max-w-md">
+      <div className={toolbar
+        ? "ml-auto flex min-w-0 flex-[1_1_12rem] items-center justify-end"
+        : "flex min-w-0 grow items-center justify-end gap-2 sm:ml-auto sm:max-w-md"}>
         <div className="relative min-w-0 flex-1 sm:max-w-72">
           <Search className="pointer-events-none absolute top-3 left-3 size-4 text-muted-foreground" />
           <Input aria-label={placeholder} placeholder={placeholder} className="truncate pr-9 pl-9"
@@ -50,6 +55,7 @@ export default function ResourceFilters({
         </div>
         {children}
       </div>
+      {toolbar}
     </div>
   );
 }

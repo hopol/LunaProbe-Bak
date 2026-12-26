@@ -1,3 +1,6 @@
+import { Server, MapPin, NotebookPen } from "lucide-react";
+import ItemNotificationFields from "@/components/ItemNotificationFields";
+import type { NotificationOverride } from "../../../../shared/notifications";
 import SearchPicker from "@/components/SearchPicker";
 import React, { useState, useEffect } from "react";
 import { useNavigate, useParams, useLocation } from "react-router-dom";
@@ -11,11 +14,15 @@ import centers from "../../../../shared/countries.json";
 import { countryName, locationText } from "../../lib/location";
 import CountryFlag from "@/components/CountryFlag";
 import type { AgentLocation } from "../../types/agents";
+import type { Renewal } from "@/lib/renewal";
+import RenewalFields from "./RenewalFields";
 
 const EditAgent = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { id } = useParams<{ id: string }>();
+  const [notification, setNotification] = useState<NotificationOverride>();
+  useEffect(() => { setNotification(undefined); }, [id]);
   const [loading, setLoading] = useState(false);
   const [notFound, setNotFound] = useState(false);
 
@@ -39,6 +46,8 @@ const EditAgent = () => {
   });
   const { t, i18n } = useTranslation();
   const [manual, setManual] = useState(false);
+  const [renewal, setRenewal] = useState<Renewal | null>(null);
+  const [renewalChanged, setRenewalChanged] = useState(false);
   const [detected, setDetected] = useState<AgentLocation | null>(null);
   const [geo, setGeo] = useState({ country: "", city: "", latitude: "", longitude: "" });
   const countries = React.useMemo(() => Object.keys(centers)
@@ -61,6 +70,8 @@ const EditAgent = () => {
       const agent = response.agent;
       setNotFound(false);
       setDetected(agent.geo_auto ?? null);
+      setRenewal(agent.renewal ?? null);
+      setRenewalChanged(false);
       setManual(!!agent.geo_override);
       const point = agent.geo_override ?? agent.geo_auto;
       setGeo({
@@ -84,16 +95,29 @@ const EditAgent = () => {
     }));
   };
 
+  const changeRenewal = (next: Renewal | null) => {
+    setRenewal(next);
+    setRenewalChanged(true);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (notification?.mode === "custom" && !notification.rules.channels.length) {
+      toast.error(t("notifications.channels.selectChannels"));
+      return;
+    }
     if (manual && !geo.country) {
       toast.error(t("picker.countryRequired"));
       return;
     }
     setLoading(true);
 
-    // 准备提交数据 - 包含名称和备注
     const payload = {
+      notification,
+      ...(renewalChanged && {
+        renewal: renewal && (renewal.due || renewal.provider.trim() || renewal.amount !== null || renewal.months || renewal.auto)
+          ? renewal : null,
+      }),
       name: formData.name,
       remark: formData.remark,
       geo_override: manual ? { ...geo, latitude: Number(geo.latitude), longitude: Number(geo.longitude) } : null,
@@ -150,13 +174,11 @@ const EditAgent = () => {
           <form onSubmit={handleSubmit}>
             <Flex direction="column" gap="2">
               <Box mb="4">
-                <Text as="label" size="2" mb="1" weight="bold">
-                  {t("agent.form.name")}{" "}
-                  <Text size="2" color="red">
-                    *
-                  </Text>
-                </Text>
+                <label htmlFor="agent-name" className="mb-2 flex items-center gap-2 text-sm font-semibold">
+                  <Server size={16} />{t("agent.form.name")}<span className="text-destructive">*</span>
+                </label>
                 <TextField.Input
+                  id="agent-name"
                   name="name"
                   value={formData.name}
                   onChange={handleChange}
@@ -169,10 +191,11 @@ const EditAgent = () => {
               </Box>
 
               <Box mb="4">
-                <Text as="label" size="2" mb="1" weight="bold">
-                  {t("agent.form.remark")}
-                </Text>
+                <label htmlFor="agent-remark" className="mb-2 flex items-center gap-2 text-sm font-semibold">
+                  <NotebookPen size={16} />{t("agent.form.remark")}
+                </label>
                 <Textarea
+                  id="agent-remark"
                   name="remark"
                   value={formData.remark}
                   onChange={handleChange}
@@ -182,7 +205,7 @@ const EditAgent = () => {
 
               <fieldset className="grid min-w-0 gap-4 border-t pt-5 text-sm">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <h2 className="font-semibold">{t("geo.location")}</h2>
+                  <h2 className="flex items-center gap-2 font-semibold"><MapPin size={16} />{t("geo.location")}</h2>
                   <div className="flex gap-1 rounded-xl bg-muted p-1">
                     {[false, true].map(value => (
                       <Button type="button" size="sm" key={String(value)} aria-pressed={manual === value}
@@ -221,8 +244,11 @@ const EditAgent = () => {
                 )}
               </fieldset>
 
+              <RenewalFields key={id} value={renewal} onChange={changeRenewal} />
+              <ItemNotificationFields key={"notifications-" + id} type="agent" id={Number(id)} onChange={setNotification} />
               <Flex justify="end" mt="4" gap="2">
                 <Button
+                  type="button"
                   variant="secondary"
                   onClick={handleGoBack}
                 >

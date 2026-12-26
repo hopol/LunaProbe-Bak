@@ -1,6 +1,6 @@
-import { Link, NavLink, useNavigate } from "react-router-dom";
+import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { LayoutDashboard, ChevronDown, Globe, LogOut, Server, Settings, UserRound } from "lucide-react";
+import { LayoutDashboard, CalendarSync, ChevronDown, Globe, LogOut, Server, Settings, UserRound } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui";
 import { useAuth } from "../providers/AuthProvider";
 import LanguageSelector from "./LanguageSelector";
@@ -11,11 +11,13 @@ const navigation = [
   { path: "/dashboard", icon: LayoutDashboard, label: "nav.home" },
   { path: "/monitors", icon: Globe, label: "nav.sites" },
   { path: "/agents", icon: Server, label: "nav.hosts" },
+  { path: "/subscriptions", icon: CalendarSync, label: "nav.subscriptions" },
   { path: "/settings", icon: Settings, label: "nav.settings" },
 ];
 
 export default function Navbar({ workspace }: { workspace: boolean }) {
   const { user, logout } = useAuth();
+  const { pathname } = useLocation();
   const navigate = useNavigate();
   const { t } = useTranslation();
 
@@ -58,7 +60,7 @@ export default function Navbar({ workspace }: { workspace: boolean }) {
       {workspace && (
         <nav className="workspace-nav">
           {navigation.map(({ path, icon: Icon, label }) => (
-            <NavLink to={path} key={path}>
+            <NavLink to={path === "/dashboard" && pathname === "/" ? "/" : path} key={path}>
               <Icon size={21} strokeWidth={1.8} />
               {t(label)}
             </NavLink>

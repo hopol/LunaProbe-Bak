@@ -1,9 +1,28 @@
+import { formatSender } from "../../../shared/mailSender";
 import { Hono } from "hono";
 import { z } from "zod";
 import { AppEnv } from "../models/db";
+import { channelTestSchema } from "../models/channelTest";
+import { itemNotifications, saveGlobalRules } from "../repositories/alertRules";
 import * as NotificationService from "../services/NotificationService";
 
 const notifications = new Hono<AppEnv>();
+
+notifications.get("/settings/:type/:id", async c => {
+  const type = c.req.param("type");
+  const id = Number(c.req.param("id"));
+  if ((type !== "agent" && type !== "monitor") || !Number.isSafeInteger(id) || id <= 0) {
+    return c.json({ success: false }, 400);
+  }
+  const data = await itemNotifications(c.get("jwtPayload").id, type, id);
+  if (!data) return c.json({ success: false }, 404);
+  return c.json(data);
+});
+
+notifications.put("/settings", async c => {
+  const saved = await saveGlobalRules(c.get("jwtPayload").id, await c.req.json().catch(() => null));
+  return c.json({ success: saved }, saved ? 200 : 400);
+});
 
 // 获取通知配置
 notifications.get("/", async (c) => {
@@ -96,6 +115,17 @@ notifications.get("/channels/:id", async (c) => {
   }
 });
 
+notifications.post("/channels/test", async c => {
+  const draft = channelTestSchema.safeParse(await c.req.json().catch(() => null));
+  if (!draft.success) return c.json({ success: false }, 400);
+
+  const result = await NotificationService.testNotificationChannel(draft.data, c.req.query("lang") === "en");
+  // 不向浏览器透传包含凭据、收件人或 Webhook 地址的第三方响应。
+  if (result === "timeout") return c.json({ success: false }, 504);
+  if (result === "failed") return c.json({ success: false }, 502);
+  return c.json({ success: true });
+});
+
 // 创建通知渠道
 notifications.post("/channels", async (c) => {
   try {
@@ -111,6 +141,10 @@ notifications.post("/channels", async (c) => {
     });
 
     const validatedData = schema.parse(body);
+
+    if (validatedData.type === "resend" && !formatSender(validatedData.config)) {
+      return c.json({ success: false, message: "发件人名称或邮箱格式无效" }, 400);
+    }
 
     // 创建渠道
     const result = await NotificationService.createNotificationChannel({
@@ -183,8 +217,12 @@ notifications.put("/channels/:id", async (c) => {
     });
 
     const validatedData = schema.parse(body);
-    if (validatedData.config) {
-        validatedData.config = JSON.stringify(validatedData.config)
+    if (validatedData.config !== undefined) {
+      const type = validatedData.type ?? (await NotificationService.getNotificationChannelById(id, userId))?.type;
+      if (type === "resend" && !formatSender(validatedData.config)) {
+        return c.json({ success: false, message: "发件人名称或邮箱格式无效" }, 400);
+      }
+      validatedData.config = JSON.stringify(validatedData.config);
     }
 
     // 更新渠道
@@ -347,6 +385,7 @@ notifications.post("/templates", async (c) => {
       type: z.string().min(1, "类型不能为空"),
       subject: z.string().min(1, "主题不能为空"),
       content: z.string().min(1, "内容不能为空"),
+      is_custom: z.boolean().default(true),
       is_default: z.boolean().optional(),
     });
 
@@ -358,6 +397,7 @@ notifications.post("/templates", async (c) => {
       type: validatedData.type,
       subject: validatedData.subject,
       content: validatedData.content,
+      is_custom: validatedData.is_custom,
       is_default:
         validatedData.is_default !== undefined
           ? validatedData.is_default
@@ -422,6 +462,7 @@ notifications.put("/templates/:id", async (c) => {
       type: z.string().min(1, "类型不能为空").optional(),
       subject: z.string().min(1, "主题不能为空").optional(),
       content: z.string().min(1, "内容不能为空").optional(),
+      is_custom: z.boolean().optional(),
       is_default: z.boolean().optional(),
     });
 

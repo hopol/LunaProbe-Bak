@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { Flex, Heading, Text, TextField, Box } from "@radix-ui/themes";
 import { Button, Card } from "@/components/ui";
-import LoadingSpinner from "../../components/LoadingSpinner";
+import { PagePending } from "@/components/PageOutlet";
 import { useAuth } from "../../providers/AuthProvider";
 import { updateUser, changePassword, getUser } from "../../api/users";
 import { UpdateUserRequest, ChangePasswordRequest } from "../../types/users";
@@ -57,8 +57,8 @@ const UserProfile = () => {
       } else {
         toast.error(response.message || t("profile.error.update"));
       }
-    } catch (err: any) {
-      toast.error(err.message || t("profile.error.update"));
+    } catch (err) {
+      toast.error(err instanceof Error && err.message || t("profile.error.update"));
     } finally {
       setIsProfileLoading(false);
     }
@@ -94,21 +94,14 @@ const UserProfile = () => {
       } else {
         toast.error(response.message || t("profile.error.passwordChange"));
       }
-    } catch (err: any) {
-      toast.error(err.message || t("profile.error.passwordChange"));
+    } catch (err) {
+      toast.error(err instanceof Error && err.message || t("profile.error.passwordChange"));
     } finally {
       setIsPasswordLoading(false);
     }
   };
 
-  if (!user) {
-    return (
-      <Flex justify="center" align="center" direction="column" gap="3" style={{ minHeight: "400px" }}>
-        <LoadingSpinner />
-        <Text color="gray">{t("common.loading")}</Text>
-      </Flex>
-    );
-  }
+  if (!user) return <PagePending />;
 
   return (
     <Box>

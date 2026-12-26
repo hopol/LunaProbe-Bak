@@ -10,7 +10,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui";
-import LoadingSpinner from "../../components/LoadingSpinner";
+import { PagePending } from "@/components/PageOutlet";
 import { ArrowLeftIcon } from "@radix-ui/react-icons";
 import { getUser, updateUser } from "../../api/users";
 import { useTranslation } from "react-i18next";
@@ -21,7 +21,7 @@ const EditUser = () => {
   const navigate = useNavigate();
   const { id } = useParams<{ id: string }>();
   const [user, setUser] = useState<User | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [formData, setFormData] = useState({
     username: "",
     email: "",
@@ -82,14 +82,7 @@ const EditUser = () => {
     }
   };
 
-  if (loading) {
-    return (
-      <Flex justify="center" align="center" direction="column" gap="3" style={{ minHeight: "400px" }}>
-        <LoadingSpinner />
-        <Text color="gray">{t("common.loading")}</Text>
-      </Flex>
-    );
-  }
+  if (loading) return <PagePending />;
 
   return (
     <Box className="form-page">

@@ -223,7 +223,8 @@ export async function createMonitor(
 export async function updateMonitorConfig(
   id: number,
   // fix: 修正 Monitor 类型的使用
-  updates: Partial<Monitor>
+  updates: Partial<Monitor>,
+  statements: unknown[] = []
 ) {
 
   // 准备更新数据对象
@@ -244,16 +245,17 @@ export async function updateMonitorConfig(
 
 
   // 如果没有要更新的字段，则提前返回
-  if (Object.keys(updateData).length <= 1) { // 只有 updated_at
+  if (Object.keys(updateData).length <= 1 && !statements.length) { // 只有 updated_at
     return { message: "没有提供要更新的字段" };
   }
 
   // 执行更新
-  const [updatedMonitor] = await db
+  const update = db
     .update(monitors)
     .set({ ...updateData, is_retrying: 0, is_checking: 0 })
     .where(eq(monitors.id, id))
     .returning();
+  const [updatedMonitor] = statements.length ? (await db.batch([update, ...statements]))[0] : await update;
 
   if (!updatedMonitor) {
     throw new Error("更新监控失败");

@@ -2,15 +2,16 @@
 
 <h1><img src="./docs/images/lunaprobe.svg" width="100%" alt="LunaProbe"></h1>
 
-**一屏掌握全球主机资源与网站可用性。**
+**一屏纵览全球资源，全面掌握服务动态。**
 
-**LunaProbe · 月探** 是一款基于 Cloudflare 的轻量级自托管面板，集网站、API 和主机监控于一体。
+**LunaProbe · 月探** 是一款基于 Cloudflare 的轻量级自托管监控平台，集网站监控、主机管理、服务订阅与智能告警于一体。
 
-[![Agent release](https://img.shields.io/github/v/release/MarSeventh/LunaProbe?label=Agent&color=008f82)](https://github.com/MarSeventh/LunaProbe/releases/latest)
-[![Deploy to Cloudflare](https://github.com/MarSeventh/LunaProbe/actions/workflows/deploy.yml/badge.svg?branch=main)](https://github.com/MarSeventh/LunaProbe/actions/workflows/deploy.yml)
+[![Agent 版本](https://img.shields.io/github/v/release/MarSeventh/LunaProbe?label=Agent&color=2675cc)](https://github.com/MarSeventh/LunaProbe/releases/latest)
+[![累计下载量](https://img.shields.io/github/downloads/MarSeventh/LunaProbe/total?label=downloads&color=008f82)](https://github.com/MarSeventh/LunaProbe/releases)
+[![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers-F38020?logo=cloudflare&logoColor=white)](https://developers.cloudflare.com/workers/)
 [![MIT License](https://img.shields.io/badge/license-MIT-5966c3)](./LICENSE)
 
-简体中文 · [English](./README_EN.md) · [界面预览](#界面预览) · [快速部署](#快速部署) · [备份与升级](#备份与升级) · [反馈问题](https://github.com/MarSeventh/LunaProbe/issues)
+简体中文 · [English](./README_EN.md)
 
 </div>
 
@@ -18,11 +19,12 @@
 
 ## 功能特色
 
-**全局概览** 汇集全球主机分布、网站与主机的运行状态，以及最近的故障与恢复记录。
-
-- **网站监控**：按目录管理网站和 API，跟踪可用率与响应时间，支持自定义请求和状态码检查。
-- **主机监控**：分组对比 CPU、内存、磁盘和网络用量，支持自动定位和浏览器 SSH 远程排查。
-- **异常告警**：通过 Telegram、飞书、企业微信或邮件接收网站故障、主机离线、资源超限及恢复通知。
+- **全局概览**：通过交互式地球与状态热力图，直观掌握全球资源分布和服务运行趋势。
+- **网站监控**：持续追踪网站与 API 的可用率和响应时间，支持自定义请求与多种检测规则。
+- **主机监控**：实时掌握主机资源占用与网络流量，支持自动定位、到期管理和浏览器 SSH。
+- **订阅管理**：集中管理各类服务订阅，追踪续费周期、历史支出与多币种费用，支持个性化到期提醒。
+- **异常告警**：通过 Telegram、飞书、企业微信和邮件及时接收故障、资源超限及恢复通知。
+- **公开状态页**：自定义展示服务运行状态与历史可用率，向用户分享实时监控信息。
 
 ## 界面预览
 
@@ -51,19 +53,13 @@
 
 ## 快速部署
 
-准备一个 Cloudflare 账户，先 [Fork LunaProbe](https://github.com/MarSeventh/LunaProbe/fork)，再到自己的仓库启用 GitHub Actions。部署完成后，Cloudflare Workers 运行面板和定时检查，D1 保存监控数据。
+新建面板可通过 Cloudflare 直接部署，也可以使用 GitHub Actions。两种方式任选其一。
 
-### 1. 配置 Cloudflare
-
-1. 创建 **D1 数据库**，记下数据库名称和 ID。
-2. 在 **Workers & Pages** 创建一个空白 Worker。在自己的仓库中，把 [wrangler.toml](./wrangler.toml) 顶部的 `name` 改成这个 Worker 的名称，保留 D1 占位符。
-3. 在本机运行下面的命令 **两次**，分别生成两个不同的密钥，每个密钥都是 64 位小写十六进制字符串。
+先在本机运行下面的命令 **两次**，分别为 `JWT_SECRET` 和 `AGENT_SECRET` 生成两个不同的密钥：
 
 ```bash
 openssl rand -hex 32
 ```
-
-打开该 Worker 的 **Settings → Variables and Secrets**，添加以下两项，类型均选 **Secret**，然后保存并部署。
 
 | Worker 密钥 | 用途 |
 | --- | --- |
@@ -72,7 +68,17 @@ openssl rand -hex 32
 
 请仅在 Cloudflare 中配置这两个密钥，并将副本保存在安全的地方。
 
-### 2. 配置 GitHub Actions
+### 方式一：通过 Cloudflare 部署
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/MarSeventh/LunaProbe)
+
+点击按钮连接 GitHub，确认新仓库、Worker 和 D1 数据库的名称，填入上面的两个密钥。Cloudflare 会自动创建并绑定 D1，构建并部署面板。部署完成后即可[首次登录](#首次登录)。
+
+### 方式二：通过 GitHub Actions 部署
+
+1. [Fork LunaProbe](https://github.com/MarSeventh/LunaProbe/fork)，在自己的仓库启用 GitHub Actions。
+2. 在 Cloudflare 创建 **D1 数据库**，记下名称和 ID。在 **Workers & Pages** 创建一个空白 Worker，把仓库中 [wrangler.toml](./wrangler.toml) 顶部的 `name` 改成该 Worker 的名称。
+3. 在 Worker 的 **Settings → Variables and Secrets** 中添加上述两个密钥，类型均选 **Secret**，保存并部署。
 
 打开 **你的 Fork → Settings → Secrets and variables → Actions → New repository secret**，添加以下四项：
 
@@ -80,12 +86,12 @@ openssl rand -hex 32
 | --- | --- |
 | `CF_ACCOUNT_ID` | Cloudflare 账户 ID（Account ID） |
 | `CF_API_TOKEN` | 有权读取和部署目标 Worker 的 Cloudflare API 令牌 |
-| `D1_DATABASE_NAME` | 第一步创建的数据库名称 |
+| `D1_DATABASE_NAME` | 上面创建的 D1 数据库名称 |
 | `D1_DATABASE_ID` | 同一数据库的 ID |
 
 在 **Actions → Deploy to Cloudflare → Run workflow** 选择 `main`。以后向 `main` 推送也会触发[部署工作流](./.github/workflows/deploy.yml)。完成后，在 Cloudflare 打开该 Worker 的 HTTPS 地址。
 
-### 3. 首次登录
+### 首次登录
 
 首次访问时，月探会自动初始化数据库。
 

@@ -1,3 +1,4 @@
+import { diskCapacity } from "../../../shared/disk";
 // 定期检查客户端状态的任务
 import {
   getActiveAgents,
@@ -8,8 +9,10 @@ import {
 import { shouldSendNotification, sendNotification } from "../services";
 import { Hono } from "hono";
 import { db } from "../config";
-import { and, eq,lt } from "drizzle-orm";
-import { notificationSettings,agentMetrics24h } from "../db/schema";
+import { lt } from "drizzle-orm";
+import { agentMetrics24h } from "../db/schema";
+import { effectiveSettings } from "../repositories/notification";
+import { agentRules, type Agent } from "../models";
 
 const agentTask = new Hono<{}>();
 
@@ -69,6 +72,7 @@ export async function handleAgentStatusNotification(
       previous_status: previousStatus,
       time: new Date().toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" }),
       hostname,
+      last_seen: lastSeen,
       ip_addresses: ipAddresses,
       os,
       error: status === "offline" ? "客户端连接超时" : "无",
@@ -84,156 +88,47 @@ export async function handleAgentStatusNotification(
   }
 }
 
-/**
- * 处理客户端阈值超出通知
- * 此函数可以单独调用，也可以在客户端上报数据时触发
- */
+// 一次上报只读取一次规则；同一批次内的多个超限指标合并发送。
 export async function handleAgentThresholdNotification(
-  agentId: number,
-  metricType: string,
-  value: number
+  agent: Pick<Agent, "id" | "created_by" | "name" | "hostname" | "ip_addresses" | "os">,
+  cpu: number,
+  memory: number,
+  disks: string,
+  previousDisks: string | null,
 ) {
   try {
-    // 获取客户端配置
-    const agent = await getAgentById(agentId);
+    const row = await effectiveSettings(agent.created_by, "agent", agent.id);
+    if (!row) return;
+    const rules = agentRules(row);
+    if (!rules.channels.length) return;
 
-    if (!agent) {
-      console.error(`找不到客户端 (ID: ${agentId})`);
-      throw new Error(`找不到客户端 (ID: ${agentId})`);
-    }
+    const disk = rules.onDiskThreshold ? diskCapacity(disks)?.percent : undefined;
+    const diskExceeded = disk !== undefined && disk >= rules.diskThreshold;
+    const diskCrossed = diskExceeded && (diskCapacity(previousDisks)?.percent ?? -1) < rules.diskThreshold;
+    const exceeded = [
+      { name: "CPU", value: cpu, enabled: rules.onCpuThreshold, threshold: rules.cpuThreshold },
+      { name: "内存", value: memory, enabled: rules.onMemoryThreshold, threshold: rules.memoryThreshold },
+      { name: "磁盘总", value: disk ?? NaN, enabled: diskCrossed, threshold: rules.diskThreshold },
+    ].filter(metric => metric.enabled && Number.isFinite(metric.value) && metric.value >= metric.threshold);
+    if (!exceeded.length) return;
 
-    const userId = agent.created_by; // 获取 userId
-
-    // 根据具体的指标类型
-    let metricName = "";
-    let threshold = 0;
-    let shouldSend = false;
-
-    // 查询特定设置
-    const settings = await db
-      .select()
-      .from(notificationSettings)
-      .where(
-        and(
-          eq(notificationSettings.enabled, 1),
-          eq(notificationSettings.target_id, agentId),
-          eq(notificationSettings.target_type, "agent"),
-          eq(notificationSettings.user_id, userId) // 增加 userId 过滤
-        )
-      );
-
-    // 如果没有特定设置，查询全局设置
-    const globalSettings = settings.length === 0
-      ? await db
-          .select()
-          .from(notificationSettings)
-          .where(
-            and(
-              eq(notificationSettings.enabled, 1),
-              eq(notificationSettings.target_type, "global-agent"),
-              eq(notificationSettings.user_id, userId) // 增加 userId 过滤
-            )
-          )
-      : null;
-    
-    // 使用特定设置或全局设置
-    const finalSettings = settings.length === 0 ? globalSettings?.[0] : settings[0];
-
-    if (!finalSettings) {
-      console.log(
-        `客户端 ${agent.name} (ID: ${agentId}) 没有可用的通知设置，不发送通知`
-      );
-      return;
-    }
-
-    // 根据指标类型检查阈值
-    switch (metricType) {
-      case "cpu":
-        metricName = "CPU使用率";
-        threshold = finalSettings.cpu_threshold;
-        shouldSend = finalSettings.on_cpu_threshold && value >= threshold;
-        break;
-      case "memory":
-        metricName = "内存使用率";
-        threshold = finalSettings.memory_threshold;
-        shouldSend = finalSettings.on_memory_threshold && value >= threshold;
-        break;
-      case "disk":
-        metricName = "磁盘使用率";
-        threshold = finalSettings.disk_threshold;
-        shouldSend = finalSettings.on_disk_threshold && value >= threshold;
-        break;
-      default:
-        return; // 不支持的指标类型
-    }
-
-    if (!shouldSend) {
-      return;
-    }
-
-    // 获取通知渠道
-    let channels = [];
-    try {
-      channels = JSON.parse(finalSettings.channels);
-    } catch (e) {
-      console.error(`解析通知渠道失败 (${agent.name}, ID: ${agentId}):`, e);
-      return;
-    }
-
-    if (channels.length === 0) {
-      console.log(
-        `客户端 ${agent.name} (ID: ${agentId}) 没有配置通知渠道，不发送通知`
-      );
-      return;
-    }
-
-    console.log(
-      `客户端 ${
-        agent.name
-      } (ID: ${agentId}) ${metricName}超过阈值(${value.toFixed(
-        2
-      )}% >= ${threshold}%)，发送通知...`
-    );
-
-    // 准备通知变量
+    const details = exceeded.map(metric =>
+      `${metric.name}使用率：${metric.value.toFixed(1)}%（阈值 ${metric.threshold}%）`
+    ).join("\n");
     const variables = {
       name: agent.name,
-      status: `${metricName}告警`,
-      previous_status: "normal", // 添加previous_status变量
+      status: exceeded.map(metric => metric.name).join("、") + "使用率告警",
+      previous_status: "normal",
       time: new Date().toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" }),
       hostname: agent.hostname || "未知",
       ip_addresses: getFormattedIPAddresses(agent.ip_addresses),
       os: agent.os || "未知",
-      error: `${metricName}(${value.toFixed(2)}%)超过阈值(${threshold}%)`,
-      details: `${metricName}: ${value.toFixed(
-        2
-      )}%\n阈值: ${threshold}%\n主机名: ${
-        agent.hostname || "未知"
-      }\nIP地址: ${getFormattedIPAddresses(agent.ip_addresses)}\n操作系统: ${
-        agent.os || "未知"
-      }`,
+      error: details,
+      details,
     };
-
-    // 发送通知
-    const notificationResult = await sendNotification(
-      "agent",
-      agentId,
-      variables,
-      channels,
-      userId // 修复: 传入 userId
-    );
-
-    if (notificationResult.success) {
-      console.log(
-        `客户端 ${agent.name} (ID: ${agentId}) ${metricName}告警通知发送成功`
-      );
-    } else {
-      console.error(
-        `客户端 ${agent.name} (ID: ${agentId}) ${metricName}告警通知发送失败`
-      );
-    }
+    await sendNotification("agent", agent.id, variables, rules.channels, agent.created_by);
   } catch (error) {
-    console.error(`处理客户端阈值通知时出错 (ID: ${agentId}):`, error);
+    console.error("处理客户端阈值通知失败", agent.id, error);
   }
 }
 

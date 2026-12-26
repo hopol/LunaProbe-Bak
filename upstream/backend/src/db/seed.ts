@@ -1,3 +1,4 @@
+import { defaultTemplates } from "../../../shared/notificationTemplates";
 import { Hono } from "hono";
 import bcrypt from "bcryptjs";
 import { runMigrations } from "./migration";
@@ -86,31 +87,9 @@ export async function createNotificationTemplates(): Promise<void> {
     const now = new Date().toISOString();
     const userId = 1; // 管理员用户ID
 
-    await db.insert(notificationTemplates).values({
-      id: 1,
-      name: "Monitor监控模板",
-      type: "monitor",
-      subject: "【${status}】${name} 监控状态变更",
-      content:
-        "🔔 网站监控状态变更通知\n\n📊 服务: ${name}\n🔄 状态: ${status} (之前: ${previous_status})\n🕒 时间: ${time}\n\n🔗 地址: ${url}\n⏱️ 响应时间: ${response_time}\n📝 实际状态码: ${status_code}\n🎯 期望状态码: ${expected_status}\n\n❗ 错误信息: ${error}",
-      is_default: 1,
-      created_by: userId,
-      created_at: now,
-      updated_at: now,
-    });
-
-    await db.insert(notificationTemplates).values({
-      id: 2,
-      name: "Agent监控模板",
-      type: "agent",
-      subject: "【${status}】${name} 客户端状态变更",
-      content:
-        "🔔 客户端状态变更通知\n\n📊 主机: ${name}\n🔄 状态: ${status} (之前: ${previous_status})\n🕒 时间: ${time}\n\n🖥️ 主机信息:\n  主机名: ${hostname}\n  IP地址: ${ip_addresses}\n  操作系统: ${os}\n\n❗ 错误信息: ${error}",
-      is_default: 1,
-      created_by: userId,
-      created_at: now,
-      updated_at: now,
-    });
+    await db.insert(notificationTemplates).values(defaultTemplates.map(template => ({
+      ...template, is_default: 1, is_custom: false, created_by: userId, created_at: now, updated_at: now,
+    })));
   }
 }
 

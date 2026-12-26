@@ -1,3 +1,7 @@
+import type { ChannelTest } from "../models/channelTest";
+import { defaultTemplates, renderAlert, type Tone } from "../../../shared/notificationTemplates";
+import { renderNotificationEmail } from "../../../shared/notificationEmail";
+import { formatSender } from "../../../shared/mailSender";
 import * as models from "../models";
 import * as repositories from "../repositories";
 
@@ -182,17 +186,34 @@ export async function getNotificationHistory(filter: {
   return await repositories.getNotificationHistory(filter);
 }
 
-// 从utils/notification.ts移植过来的通知发送逻辑
-// 变量替换函数 - 替换模板中的变量
-function replaceVariables(
-  text: string,
-  variables: Record<string, string>
-): string {
-  let result = text;
-  for (const [key, value] of Object.entries(variables)) {
-    result = result.replace(new RegExp(`\\$\\{${key}\\}`, "g"), value);
-  }
-  return result;
+// 试发复用正式发送器，但不需要保存渠道或加载告警规则。
+type DeliveryChannel = Pick<models.NotificationChannel, "name" | "type" | "config" | "enabled"> & {
+  id?: number;
+  testSignal?: AbortSignal;
+};
+
+function sendRequest(channel: DeliveryChannel, url: string, options: RequestInit) {
+  if (!channel.testSignal) return fetch(url, options);
+  // 未保存的 Webhook 只允许请求校验过的地址。
+  return fetch(url, { ...options, signal: channel.testSignal, redirect: "manual" });
+}
+
+export async function testNotificationChannel({ type, config }: ChannelTest, english: boolean) {
+  const name = {
+    telegram: "Telegram", resend: "Resend",
+    feishu: english ? "Feishu" : "飞书", wecom: english ? "WeCom" : "企业微信",
+  }[type];
+  const time = new Date().toLocaleString(english ? "en-US" : "zh-CN", { timeZone: "Asia/Shanghai" });
+  const subject = english ? "🔔 LunaProbe · Test notification" : "🔔 LunaProbe · 测试通知";
+  const content = english
+    ? `Channel: ${name}\nSent at: ${time} (UTC+8)`
+    : `通知渠道：${name}\n发送时间：${time}（UTC+8）`;
+  const testSignal = AbortSignal.timeout(10000);
+  const result = await sendNotificationByChannel({
+    type, name, config: JSON.stringify(config), enabled: true, testSignal,
+  }, subject, content);
+  if (result.success) return "sent";
+  return testSignal.aborted ? "timeout" : "failed";
 }
 
 // 通知渠道配置接口定义
@@ -205,6 +226,7 @@ interface TelegramConfig {
 interface ResendConfig {
   apiKey: string;
   from: string;
+  fromName?: string;
   to: string;
 }
 
@@ -223,13 +245,13 @@ interface WeComConfig {
 /**
  * 解析通知渠道配置
  */
-function parseChannelConfig<T>(channel: models.NotificationChannel): T {
+function parseChannelConfig<T>(channel: DeliveryChannel): T {
   // 解析错误可能包含原始密钥，日志仅保留渠道 ID。
   if (typeof channel.config === "string") {
     try {
       return JSON.parse(channel.config) as T;
     } catch {
-      console.error(`通知渠道 ${channel.id} 的配置格式无效`);
+      console.error(`通知渠道 ${channel.id ?? "test"} 的配置格式无效`);
       return {} as T;
     }
   }
@@ -242,13 +264,14 @@ function parseChannelConfig<T>(channel: models.NotificationChannel): T {
 // =================================================================
 
 async function sendResendNotification(
-  channel: models.NotificationChannel,
+  channel: DeliveryChannel,
   subject: string,
-  content: string
+  content: string,
+  tone: Tone = "info"
 ): Promise<{ success: boolean; error?: string }> {
   try {
     console.log(
-      `[Resend通知] 开始处理Resend通知发送，渠道ID=${channel.id}，名称=${channel.name}`
+      `[Resend通知] 开始处理Resend通知发送，渠道ID=${channel.id ?? "test"}，名称=${channel.name}`
     );
 
     // 解析渠道配置
@@ -272,21 +295,23 @@ async function sendResendNotification(
 
     // 提取配置
     const apiKey = config.apiKey;
-    const from = config.from;
+    const from = formatSender(config);
+    if (!from) return { success: false, error: "发件人名称或邮箱格式无效" };
     const to = config.to.split(",").map((email) => email.trim());
 
     // 构建请求数据
     const requestData = {
-      from: from,
-      to: to,
-      subject: subject,
-      html: content.replace(/\n/g, "<br>"), // 将换行符转换为HTML换行
+      from,
+      to,
+      subject,
+      text: content,
+      html: renderNotificationEmail({ subject, content, tone }),
     };
 
 
     // 发送API请求
     console.log(`[Resend通知] 开始发送API请求到 https://api.resend.com/emails`);
-    const response = await fetch("https://api.resend.com/emails", {
+    const response = await sendRequest(channel, "https://api.resend.com/emails", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -299,13 +324,11 @@ async function sendResendNotification(
 
     // 解析响应
     const responseData = await response.json();
-    console.log(`[Resend通知] 响应数据:`, responseData);
 
-    if (response.ok) {
-      console.log(`[Resend通知] 发送成功: ${JSON.stringify(responseData)}`);
+    if (response.ok && responseData.id) {
+      console.log("[Resend通知] 发送成功");
       return { success: true };
     } else {
-      console.error(`[Resend通知] 发送失败: ${JSON.stringify(responseData)}`);
       return {
         success: false,
         error:
@@ -313,7 +336,7 @@ async function sendResendNotification(
       };
     }
   } catch (error) {
-    console.error("[Resend通知] 发送Resend通知失败:", error);
+    if (!channel.testSignal) console.error("[Resend通知] 发送Resend通知失败:", error);
     return {
       success: false,
       error: error instanceof Error ? error.message : String(error),
@@ -325,7 +348,7 @@ async function sendResendNotification(
  * 发送Telegram通知
  */
 async function sendTelegramNotification(
-  channel: models.NotificationChannel,
+  channel: DeliveryChannel,
   subject: string,
   content: string
 ): Promise<{ success: boolean; error?: string }> {
@@ -338,10 +361,7 @@ async function sendTelegramNotification(
     const chatId = config.chatId;
 
     // 组合主题和内容
-    let message = `${subject}\n\n${content}`;
-
-    // 处理转义的换行符，确保它们会被正确显示为实际的换行
-    message = message.replace(/\\n/g, "\n");
+    const message = `${subject}\n\n${content}`;
 
     // 使用POST请求，避免URL中使用chat_id出现的问题
     const apiEndpoint = `https://api.telegram.org/bot${botToken}/sendMessage`;
@@ -353,7 +373,7 @@ async function sendTelegramNotification(
     };
 
     console.log("[Telegram通知] 开始发送POST请求...");
-    const response = await fetch(apiEndpoint, {
+    const response = await sendRequest(channel, apiEndpoint, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -363,18 +383,17 @@ async function sendTelegramNotification(
 
     const responseData = await response.json();
 
-    if (responseData.ok === true) {
+    if (response.ok && responseData.ok === true) {
       console.log("[Telegram通知] 发送成功:", responseData.result?.message_id);
       return { success: true };
     } else {
-      console.error("[Telegram通知] 发送失败:", responseData);
       return {
         success: false,
         error: responseData.description || "发送失败",
       };
     }
   } catch (error) {
-    console.error("发送Telegram通知失败:", error);
+    if (!channel.testSignal) console.error("发送Telegram通知失败:", error);
     return {
       success: false,
       error: error instanceof Error ? error.message : String(error),
@@ -394,9 +413,10 @@ async function sendTelegramNotification(
  */
 interface NotificationSender {
   (
-    channel: models.NotificationChannel,
+    channel: DeliveryChannel,
     subject: string,
-    content: string
+    content: string,
+    tone: Tone
   ): Promise<{ success: boolean; error?: string }>;
 }
 
@@ -427,24 +447,25 @@ function registerSender(type: string, sender: NotificationSender) {
  * 这个函数现在只负责查找和调用，不再关心具体实现。
  * "The point of interfaces is that you don't have to care."
  */
-async function sendNotificationByChannel(
-  channel: models.NotificationChannel,
+export async function sendNotificationByChannel(
+  channel: DeliveryChannel,
   subject: string,
-  content: string
+  content: string,
+  tone: Tone = "info"
 ): Promise<{ success: boolean; error?: string }> {
   console.log(
-    `[渠道分发] 开始处理渠道ID=${channel.id}，名称=${channel.name}，类型=${channel.type}的通知`
+    `[渠道分发] 开始处理渠道ID=${channel.id ?? "test"}，名称=${channel.name}，类型=${channel.type}的通知`
   );
 
   if (!channel.enabled) {
-    console.log(`[渠道分发] 渠道ID=${channel.id}已禁用，跳过发送`);
+    console.log(`[渠道分发] 渠道ID=${channel.id ?? "test"}已禁用，跳过发送`);
     return { success: false, error: "通知渠道已禁用" };
   }
 
   const sender = senderRegistry[channel.type];
   if (sender) {
     console.log(`[渠道分发] 找到类型为 ${channel.type} 的发送器，开始执行`);
-    return await sender(channel, subject, content);
+    return await sender(channel, subject, content, tone);
   } else {
     console.error(`[渠道分发] 不支持的通知渠道类型: ${channel.type}`);
     return { success: false, error: `不支持的通知渠道类型: ${channel.type}` };
@@ -457,9 +478,10 @@ async function sendNotificationByChannel(
  * 发送飞书通知
  */
 async function sendFeishuNotification(
-  channel: models.NotificationChannel,
+  channel: DeliveryChannel,
   subject: string,
-  content: string
+  content: string,
+  tone: Tone = "info"
 ): Promise<{ success: boolean; error?: string }> {
   try {
     const config = parseChannelConfig<FeishuConfig>(channel);
@@ -474,6 +496,7 @@ async function sendFeishuNotification(
       msg_type: "interactive",
       card: {
         header: {
+          template: { danger: "red", success: "green", warning: "orange", info: "blue" }[tone],
           title: {
             content: subject,
             tag: "plain_text",
@@ -491,7 +514,7 @@ async function sendFeishuNotification(
       },
     };
     
-    const response = await fetch(webhookUrl, {
+    const response = await sendRequest(channel, webhookUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -501,18 +524,17 @@ async function sendFeishuNotification(
 
     const responseData = await response.json();
 
-    if (responseData.StatusCode === 0 || responseData.code === 0) {
+    if (response.ok && (responseData.StatusCode === 0 || responseData.code === 0)) {
       console.log("[飞书通知] 发送成功");
       return { success: true };
     } else {
-      console.error("[飞书通知] 发送失败:", responseData);
       return {
         success: false,
         error: responseData.StatusMessage || responseData.msg || "发送失败",
       };
     }
   } catch (error) {
-    console.error("发送飞书通知异常:", error);
+    if (!channel.testSignal) console.error("发送飞书通知异常:", error);
     return {
       success: false,
       error: error instanceof Error ? error.message : String(error),
@@ -529,7 +551,7 @@ registerSender("feishu", sendFeishuNotification);
  * 发送企业微信通知
  */
 async function sendWeComNotification(
-  channel: models.NotificationChannel,
+  channel: DeliveryChannel,
   subject: string,
   content: string
 ): Promise<{ success: boolean; error?: string }> {
@@ -552,7 +574,7 @@ async function sendWeComNotification(
       },
     };
 
-    const response = await fetch(webhookUrl, {
+    const response = await sendRequest(channel, webhookUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -562,18 +584,17 @@ async function sendWeComNotification(
 
     const responseData = await response.json();
 
-    if (responseData.errcode === 0) {
+    if (response.ok && responseData.errcode === 0) {
       console.log("[企业微信通知] 发送成功");
       return { success: true };
     } else {
-      console.error("[企业微信通知] 发送失败:", responseData);
       return {
         success: false,
         error: `错误码: ${responseData.errcode}, 错误信息: ${responseData.errmsg}`,
       };
     }
   } catch (error) {
-    console.error("发送企业微信通知异常:", error);
+    if (!channel.testSignal) console.error("发送企业微信通知异常:", error);
     return {
       success: false,
       error: error instanceof Error ? error.message : String(error),
@@ -632,8 +653,7 @@ export async function sendNotification(
     );
 
     // 替换变量
-    const subject = replaceVariables(defaultTemplate.subject, variables);
-    const content = replaceVariables(defaultTemplate.content, variables);
+    const { subject, content, tone } = renderAlert(defaultTemplate, variables);
 
     // 获取所有通知渠道
     console.log(`[发送通知] 开始获取${channelIds.length}个通知渠道的详细信息`);
@@ -674,7 +694,8 @@ export async function sendNotification(
           const sendResult = await sendNotificationByChannel(
             channel,
             subject,
-            content
+            content,
+            tone
           );
 
           console.log(
@@ -770,146 +791,20 @@ export async function shouldSendNotification(
   prevStatus: string,
   currentStatus: string
 ): Promise<{ shouldSend: boolean; channels: number[] }> {
-  // 初始化变量
-  let shouldSend = false;
-  let channels: number[] = [];
+  const row = await repositories.effectiveSettings(userId, type, id);
+  if (!row) return { shouldSend: false, channels: [] };
 
-  console.log(
-    `[通知触发检查] 开始检查是否应该发送${type}通知，ID=${id}，状态从${prevStatus}变为${currentStatus}`
-  );
-
-  if (!id) {
-    console.error("无效的ID");
-    return { shouldSend: false, channels: [] };
-  }
-
-  // 获取此对象的特定设置
-  const specificSettings = await repositories.getSpecificSettings(userId, type, id);
-
-  console.log(
-    `[通知触发检查] 获取到特定设置数量: ${
-      specificSettings ? specificSettings.length : 0
-    }`
-  );
-
-  let targetSettings = specificSettings.filter(
-    (setting: models.NotificationSettings) => setting.enabled
-  );
-  // 如果没有特定设置，使用全局设置
-  if (targetSettings.length === 0) {
-    const globalSettings = await repositories.getGlobalSettings(userId);
-    console.log(
-      `[通知触发检查] 获取全局设置，是否存在监控设置: ${!!globalSettings.monitorSettings}，是否存在代理设置: ${!!globalSettings.agentSettings}`
-    );
-
-    if (type === "monitor" && globalSettings.monitorSettings) {
-      console.log("[通知触发检查] 使用全局监控设置");
-      targetSettings = [globalSettings.monitorSettings];
-    } else if (type === "agent" && globalSettings.agentSettings) {
-      console.log("[通知触发检查] 使用全局代理设置");
-      targetSettings = [globalSettings.agentSettings];
-    }
-  }
-
-  // 如果没有设置，不发送通知
-  if (!targetSettings) {
-    console.log(`[通知触发检查] 没有找到${type}的通知设置，跳过通知`);
-    return { shouldSend: false, channels: [] };
-  }
-
-  // 检查是否有启用的设置
-  const enabledSettings = targetSettings.filter(
-    (setting: models.NotificationSettings) => setting.enabled
-  );
-  if (enabledSettings.length === 0) {
-    console.log(`[通知触发检查] ${type}的所有通知设置均已禁用，跳过通知`);
-    return { shouldSend: false, channels: [] };
-  }
-
-  // 解析所有启用设置的渠道列表
-  try {
-    // 从所有启用的设置中收集渠道
-    for (const setting of enabledSettings) {
-      const settingChannels = JSON.parse(setting.channels || "[]");
-      channels = [...channels, ...settingChannels];
-    }
-    // 去重
-    channels = [...new Set(channels)];
-    console.log(
-      `[通知触发检查] 解析通知渠道列表成功，包含${channels.length}个渠道:`,
-      channels
-    );
-  } catch (e) {
-    console.error("[通知触发检查] 解析通知渠道列表失败:", e);
-  }
-
-  if (channels.length === 0) {
-    console.log("[通知触发检查] 没有配置通知渠道，跳过通知");
-    return { shouldSend: false, channels: [] };
-  }
-
-  // 根据类型和状态变化判断是否应该发送通知
-  if (type === "monitor") {
-    // 检查所有启用的设置
-    for (const setting of enabledSettings) {
-      // 从正常到故障的变化，且配置了on_down
-      if (
-        prevStatus !== "down" &&
-        currentStatus === "down" &&
-        setting.on_down
-      ) {
-        console.log("[通知触发检查] 监控状态从正常变为故障，满足发送通知条件");
-        shouldSend = true;
-        break;
-      }
-      // 从故障到正常的变化，且配置了on_recovery
-      else if (
-        prevStatus === "down" &&
-        currentStatus === "up" &&
-        setting.on_recovery
-      ) {
-        console.log("[通知触发检查] 监控状态从故障恢复正常，满足发送通知条件");
-        shouldSend = true;
-        break;
-      }
-    }
-
-    if (!shouldSend) {
-      console.log("[通知触发检查] 监控状态变化不满足任何设置的发送条件");
-    }
-  }
-  if (type === "agent") {
-    // 检查所有启用的设置
-    for (const setting of enabledSettings) {
-      // 从在线到离线的变化，且配置了on_offline
-      if (
-        prevStatus !== "offline" &&
-        currentStatus === "offline" &&
-        setting.on_offline
-      ) {
-        console.log("[通知触发检查] 代理状态从在线变为离线，满足发送通知条件");
-        shouldSend = true;
-        break;
-      }
-      // 从离线到在线的变化，且配置了on_recovery
-      else if (
-        prevStatus === "offline" &&
-        currentStatus === "online" &&
-        setting.on_recovery
-      ) {
-        console.log("[通知触发检查] 代理状态从离线恢复在线，满足发送通知条件");
-        shouldSend = true;
-        break;
-      }
-    }
-
-    if (!shouldSend) {
-      console.log("[通知触发检查] 代理状态变化不满足任何设置的发送条件");
-    }
-    // 其他代理相关的阈值通知逻辑...
-  }
-
-  return { shouldSend, channels };
+  const rules = type === "monitor" ? models.monitorRules(row) : models.agentRules(row);
+  const failed = "onDown" in rules
+    ? currentStatus === "down" && prevStatus !== "down" && rules.onDown
+    : currentStatus === "offline" && prevStatus !== "offline" && rules.onOffline;
+  const recovered = type === "monitor"
+    ? prevStatus === "down" && currentStatus === "up"
+    : prevStatus === "offline" && currentStatus === "online";
+  return {
+    shouldSend: rules.channels.length > 0 && (failed || (recovered && rules.onRecovery)),
+    channels: rules.channels,
+  };
 }
 
 /**
@@ -947,28 +842,11 @@ export async function deleteNotificationSettings(
 export async function createDefaultNotificationSettingsForUser(userId: number): Promise<void> {
   try {
     console.log(`为新用户 ${userId} 创建默认通知设置...`);
-    const now = new Date().toISOString();
-
-    // 创建默认通知模板
-    await repositories.createNotificationTemplate({
-      name: "Monitor监控模板",
-      type: "monitor",
-      subject: "【${status}】${name} 监控状态变更",
-      content:
-        "🔔 网站监控状态变更通知\n\n📊 服务: ${name}\n🔄 状态: ${status} (之前: ${previous_status})\n🕒 时间: ${time}\n\n🔗 地址: ${url}\n⏱️ 响应时间: ${response_time}\n📝 实际状态码: ${status_code}\n🎯 期望状态码: ${expected_status}\n\n❗ 错误信息: ${error}",
-      is_default: true, // 修复: 将 1 修改为 true
-      created_by: userId,
-    });
-
-    await repositories.createNotificationTemplate({
-      name: "Agent监控模板",
-      type: "agent",
-      subject: "【${status}】${name} 客户端状态变更",
-      content:
-        "🔔 客户端状态变更通知\n\n📊 主机: ${name}\n🔄 状态: ${status} (之前: ${previous_status})\n🕒 时间: ${time}\n\n🖥️ 主机信息:\n  主机名: ${hostname}\n  IP地址: ${ip_addresses}\n  操作系统: ${os}\n\n❗ 错误信息: ${error}",
-      is_default: true, // 修复: 将 1 修改为 true
-      created_by: userId,
-    });
+    for (const template of defaultTemplates) {
+      await repositories.createNotificationTemplate({
+        ...template, is_default: true, is_custom: false, created_by: userId,
+      });
+    }
 
     // 创建默认通知设置，用户自行选择接收渠道
     await repositories.createOrUpdateSettings({

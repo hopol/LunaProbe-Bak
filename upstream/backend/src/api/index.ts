@@ -7,3 +7,4 @@ export * from "./notifications";
 export * from "./dashboard";
 export * from "./settings";
 export * from "./backups";
+export * from "./subscriptions";
