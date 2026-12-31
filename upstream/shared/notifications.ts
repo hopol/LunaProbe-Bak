@@ -19,6 +19,7 @@ export interface AgentRules extends AlertRules {
   onMemoryThreshold: boolean;
   memoryThreshold: number;
   onDiskThreshold: boolean;
+  onTrafficThreshold: boolean;
   diskThreshold: number;
 }
 

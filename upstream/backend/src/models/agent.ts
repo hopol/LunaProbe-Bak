@@ -1,6 +1,7 @@
 import type { AgentLocation } from "../utils/location";
 // 客户端类型定义
 export interface Agent {
+  traffic: import("./traffic").TrafficMeter | null;
   renewal?: import("../../../shared/renewal").Renewal | null;
   geo_auto?: AgentLocation | null;
   geo_override?: AgentLocation | null;
@@ -9,6 +10,8 @@ export interface Agent {
   token: string;
   created_by: number;
   status: string | null;
+  boot_time: number | null;
+  uptime: number | null;
   created_at: string;
   updated_at: string;
   hostname: string | null;

@@ -6,6 +6,8 @@ import "time"
 type SystemInfo struct {
 	Token       string        `json:"token"`
 	Timestamp   time.Time     `json:"timestamp"`
+	BootTime    uint64        `json:"boot_time"` // 系统开机时间（Unix 秒）
+	Uptime      uint64        `json:"uptime"`    // 采样时的系统运行秒数
 	Hostname    string        `json:"hostname"`
 	Platform    string        `json:"platform"`
 	OS          string        `json:"os"`

@@ -101,9 +101,9 @@ test("本地 D1：备份恢复、位置覆盖、SSH 连接票据及权限校验"
   assert.deepEqual((await read()).history, compact.history);
   assert.deepEqual((await read()).data.agents, snapshot.data.agents);
 
-  // Pre-0010 snapshots did not have location or remark columns.
+  // Older snapshots lack location, remark and system timing columns.
   const legacy = structuredClone(compact);
-  for (const field of ["geo_auto", "geo_override", "remark"]) {
+  for (const field of ["geo_auto", "geo_override", "remark", "boot_time", "uptime"]) {
     legacy.columns.agents = legacy.columns.agents.filter((key: string) => key !== field);
     delete legacy.data.agents[0][field];
   }
@@ -111,11 +111,11 @@ test("本地 D1：备份恢复、位置覆盖、SSH 连接票据及权限校验"
   await restore(legacy);
   await login();
 
-  async function report(country: string) {
+  async function report(country: string, timing?: { boot_time: number; uptime: number }) {
     const request = new Request("http://localhost/api/agents/status", {
       method: "POST",
       headers: { "CF-Connecting-IP": "192.0.2.1", "Content-Type": "application/json" },
-      body: JSON.stringify({ token: compact.data.agents[0].token, ip_addresses: ["10.0.0.1"], geo_override: null }),
+      body: JSON.stringify({ token: compact.data.agents[0].token, ip_addresses: ["10.0.0.1"], geo_override: null, ...timing }),
     });
     Object.defineProperty(request, "cf", { value: { country } });
     const response = await worker.fetch(request, env, proxy.ctx);
@@ -139,8 +139,17 @@ test("本地 D1：备份恢复、位置覆盖、SSH 连接票据及权限校验"
   assert.equal(agent.geo_auto.country, "JP");
   assert.equal(agent.geo_auto.ip, "192.0.2.1");
   assert.equal(agent.token, undefined);
-  await report("SG");
+  assert.equal(agent.boot_time, null);
+  assert.equal(agent.uptime, null);
+  const now = Math.floor(Date.now() / 1000);
+  await report("SG", { boot_time: now - 86400, uptime: 86400 });
   const saved = await read("compact");
+  assert.equal(saved.data.agents[0].boot_time, now - 86400);
+  assert.equal(saved.data.agents[0].uptime, 86400);
+  await report("SG", { boot_time: now, uptime: 0 });
+  const restarted = (await read("compact")).data.agents[0];
+  assert.equal(restarted.boot_time, now);
+  assert.equal(restarted.uptime, 0);
   assert.deepEqual(JSON.parse(saved.data.agents[0].geo_override), location);
   const invalid = structuredClone(saved);
   invalid.data.agents[0].geo_auto = "not JSON";
@@ -166,6 +175,8 @@ test("本地 D1：备份恢复、位置覆盖、SSH 连接票据及权限校验"
   assert.equal(await upgrade("http://localhost", 42, ticket), 403);
   await login();
   const reset = await edit(null);
+  assert.equal(reset.uptime, 86400);
+  assert.equal(reset.boot_time, now - 86400);
   assert.equal(reset.geo_auto.country, "SG");
   assert.equal(reset.geo_override, null);
   token = (await post("auth/login", { username: "reader", password })).token;

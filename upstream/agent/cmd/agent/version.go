@@ -8,7 +8,7 @@ import (
 
 var (
 	// 版本信息，可以在编译时通过 -ldflags 设置
-	Version   = "0.2.0"
+	Version   = "0.3.0"
 	GitCommit = "unknown"
 	BuildDate = "unknown"
 )

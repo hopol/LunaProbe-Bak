@@ -1,4 +1,5 @@
 import type { AgentLocation } from "../utils/location";
+import type { TrafficMeter } from "../models/traffic";
 import type { SubscriptionDetails } from "../../../shared/subscriptions";
 import type { Renewal, ReminderRule } from "../../../shared/renewal";
 import { sql } from "drizzle-orm";
@@ -112,6 +113,8 @@ export const agents = sqliteTable("agents", {
     .references(() => users.id),
   status: text("status").default("inactive"),
   status_changed_at: text("status_changed_at"),
+  boot_time: int("boot_time"),
+  uptime: int("uptime"),
   created_at: text("created_at").notNull(),
   updated_at: text("updated_at").notNull(),
   hostname: text("hostname"),
@@ -120,6 +123,7 @@ export const agents = sqliteTable("agents", {
   version: text("version"),
   keepalive: text("keepalive"),
   renewal: text("renewal", { mode: "json" }).$type<Renewal>(),
+  traffic: text("traffic", { mode: "json" }).$type<TrafficMeter>(),
   remark: text("remark"),
   geo_auto: text("geo_auto", { mode: "json" }).$type<AgentLocation>(),
   geo_override: text("geo_override", { mode: "json" }).$type<AgentLocation>(),
@@ -311,6 +315,7 @@ export const notificationSettings = sqliteTable("notification_settings", {
   memory_threshold: int("memory_threshold").notNull().default(85),
   on_disk_threshold: int("on_disk_threshold").notNull().default(0),
   renewal_reminder: text("renewal_reminder", { mode: "json" }).$type<ReminderRule>(),
+  on_traffic_threshold: int("on_traffic_threshold").notNull().default(1),
   disk_threshold: int("disk_threshold").notNull().default(90),
   channels: text("channels").default("[]"),
   created_at: text("created_at").default("CURRENT_TIMESTAMP"),

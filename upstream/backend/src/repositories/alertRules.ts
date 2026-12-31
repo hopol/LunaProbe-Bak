@@ -24,6 +24,7 @@ const agent = common.extend({
   onMemoryThreshold: z.boolean(),
   memoryThreshold: threshold,
   onDiskThreshold: z.boolean(),
+  onTrafficThreshold: z.boolean().default(true),
   diskThreshold: threshold,
 });
 
@@ -88,6 +89,7 @@ function replaceRules(userId: number, type: Target | "subscription", id: number,
     on_cpu_threshold: Number(!!host?.onCpuThreshold), cpu_threshold: host?.cpuThreshold,
     on_memory_threshold: Number(!!host?.onMemoryThreshold), memory_threshold: host?.memoryThreshold,
     on_disk_threshold: Number(!!host?.onDiskThreshold), disk_threshold: host?.diskThreshold,
+    on_traffic_threshold: Number(!!host?.onTrafficThreshold),
     channels: JSON.stringify(rules.channels), created_at: now, updated_at: now,
   });
   return [remove, insert];

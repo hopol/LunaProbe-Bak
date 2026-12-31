@@ -1,7 +1,10 @@
 import { diskCapacity } from "../../../shared/disk";
 import { locationOf, locationText } from "../lib/location";
+import { agentTimes } from "../lib/uptime";
 import CountryFlag from "./CountryFlag";
 import RenewalLine from "./RenewalLine";
+import TrafficUsage from "./TrafficUsage";
+import { networkTotals } from "../../../shared/traffic";
 import { Link } from "react-router-dom";
 import type { ReactNode } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
@@ -14,8 +17,6 @@ import {
 import { faLaptop } from "@fortawesome/free-solid-svg-icons";
 import {
   Activity,
-  ArrowDown,
-  ArrowUp,
   Clock3,
   Cpu,
   HardDrive,
@@ -26,6 +27,7 @@ import { useTranslation } from "react-i18next";
 import { AgentWithLatestMetrics, MetricHistory } from "../types";
 import { cn } from "../lib/utils";
 import { Badge } from "./ui/badge";
+import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 interface AgentStatusBarProps {
   latestMetric?: MetricHistory;
@@ -33,9 +35,13 @@ interface AgentStatusBarProps {
   actions?: ReactNode;
 }
 
-interface NetworkMetric {
-  bytes_sent: number;
-  bytes_recv: number;
+function reportedTotals(metrics?: string, selected?: string[]) {
+  if (!metrics) return null;
+  try {
+    return networkTotals(JSON.parse(metrics), selected);
+  } catch {
+    return null;
+  }
 }
 
 interface MetricBlockProps {
@@ -183,38 +189,24 @@ export default function AgentStatusBar({
   const isConnecting = agent.status === "connecting";
 
   const storage = diskCapacity(latestMetric?.disk_metrics);
-  let totalUpload: number | undefined;
-  let totalDownload: number | undefined;
-
-  if (latestMetric?.network_metrics) {
-    try {
-      const networks = JSON.parse(latestMetric.network_metrics) as NetworkMetric[];
-      totalUpload = networks.reduce(
-        (total, network) => total + (network.bytes_sent || 0),
-        0
-      );
-      totalDownload = networks.reduce(
-        (total, network) => total + (network.bytes_recv || 0),
-        0
-      );
-    } catch (error) {
-      console.error("解析网络数据失败:", error);
-    }
-  }
-
+  const meter = actions ? agent.traffic : null;
+  const total = meter?.total ?? reportedTotals(latestMetric?.network_metrics, meter?.plan.interfaces);
   const memoryDetail = formatCapacity(latestMetric?.memory_used, latestMetric?.memory_total);
   const storageDetail = formatCapacity(storage?.used, storage?.total);
   const cpuDetail = latestMetric?.cpu_cores
     ? t("agents.cores", { count: latestMetric.cpu_cores })
     : latestMetric?.cpu_model || "—";
   const systemText = [agent.os, agent.version].filter(Boolean).join(" · ") || "--";
-  const updatedAt = agent.updated_at
-    ? new Date(agent.updated_at).toLocaleString()
-    : "--";
+  // Agent 的版本格式为「发行版 版本 (内核)」，完整信息保留在提示中。
+  const distribution = agent.version?.replace(/\s+\([^()]*\)$/, "").trim();
+  const systemLabel = distribution && /^[a-z]/i.test(distribution)
+    ? distribution[0].toUpperCase() + distribution.slice(1)
+    : systemText;
+  const { bootTime, uptime, lastReport, shortReport } = agentTimes(agent, i18n.language, true);
 
   return (
-    <article className={cn("surface min-w-0 transition-colors hover:border-primary/40", !isOnline && !isConnecting && "border-destructive/35")}>
-      <div className="p-4">
+    <article className={cn("surface flex min-w-0 flex-col transition-colors hover:border-primary/40", !isOnline && !isConnecting && "border-destructive/35")}>
+      <div className="@container flex flex-1 flex-col p-4">
         <div className="flex min-w-0 items-center justify-between gap-1">
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground">
@@ -299,53 +291,48 @@ export default function AgentStatusBar({
           />
         </div>
 
-        <div className="grid grid-cols-[1.15fr_1fr] gap-3">
-          <div className="min-w-0 py-1">
-            <div className="mb-1 flex items-center gap-1.5 text-[11px] text-muted-foreground">
-              <Activity className="size-3.5 text-violet-500" />
-              {t("agent.metrics.load.title")} · 1 / 5 / 15m
-            </div>
-            <div className="flex items-center justify-between gap-1 text-xs font-medium tabular-nums">
-              <span>{formatLoad(latestMetric?.load_1)}</span>
-              <span>{formatLoad(latestMetric?.load_5)}</span>
-              <span>{formatLoad(latestMetric?.load_15)}</span>
-            </div>
-          </div>
-          <div className="min-w-0 py-1">
-            <div className="grid grid-cols-2 gap-2 text-center">
-              <div className="min-w-0">
-                <div className="mb-1 flex items-center justify-center gap-1 text-[11px] text-muted-foreground">
-                  <ArrowUp className="size-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
-                  <span className="truncate">{t("agent.metrics.network.sent")}</span>
-                </div>
-                <div className="truncate text-xs font-medium tabular-nums text-sky-600 dark:text-sky-400">
-                  {formatBytes(totalUpload)}
-                </div>
-              </div>
-              <div className="min-w-0">
-                <div className="mb-1 flex items-center justify-center gap-1 text-[11px] text-muted-foreground">
-                  <ArrowDown className="size-3.5 shrink-0 text-emerald-500" />
-                  <span className="truncate">{t("agent.metrics.network.received")}</span>
-                </div>
-                <div className="truncate text-xs font-medium tabular-nums text-primary">
-                  {formatBytes(totalDownload)}
-                </div>
-              </div>
-            </div>
-          </div>
+        <div className="flex items-center justify-between gap-1 text-xs tabular-nums">
+          <span className="flex items-center gap-1.5 text-muted-foreground">
+            <Activity className="size-3.5 text-violet-500" />
+            {t("agent.metrics.load.title")}
+          </span>
+          {([1, 5, 15] as const).map(minutes => (
+            <span key={minutes} className="inline-flex items-baseline gap-1 font-medium @min-[18rem]:gap-1.5">
+              <span className="text-[10px] font-normal text-muted-foreground">{minutes}m</span>
+              {formatLoad(latestMetric?.[`load_${minutes}`])}
+            </span>
+          ))}
         </div>
 
-        <div className="mt-3 flex items-center justify-between gap-3 border-t border-border/60 pt-2.5 text-[11px] text-muted-foreground">
-          <span className="flex min-w-0 items-center gap-1.5" title={systemText}>
-            <Server className="size-3.5 shrink-0" />
-            <span className="truncate">{systemText}</span>
-          </span>
-          <span className="flex shrink-0 items-center gap-1.5" title={updatedAt}>
-            <Clock3 className="size-3.5" />
-            <span className="max-w-32 truncate">{updatedAt}</span>
-          </span>
+        <div className="mt-3 border-y border-border/60 py-3">
+          <TrafficUsage agentId={agent.id} meter={meter} total={total} />
         </div>
-        {actions && agent.renewal && <div className="mt-2.5"><RenewalLine info={agent.renewal} /></div>}
+        <footer className="flex min-w-0 items-center justify-between gap-2 pt-3 text-[11px] text-muted-foreground">
+          <span className="flex min-w-0 items-center gap-1.5" title={systemText}>
+            <Server className={cn("size-3.5 shrink-0", actions && agent.renewal && "@max-[17rem]:hidden")} />
+            <span className="truncate">{systemLabel}</span>
+          </span>
+          {actions && agent.renewal && <RenewalLine info={agent.renewal} compact />}
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span tabIndex={0} className="flex shrink-0 items-center gap-1.5 tabular-nums">
+                <Clock3 className="size-3.5" />
+                <span className="sr-only">{t(uptime ? "agent.uptime" : "agent.lastReport")}: </span>
+                {uptime ?? shortReport}
+              </span>
+            </TooltipTrigger>
+            <TooltipContent className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 tabular-nums">
+              {bootTime && (
+                <>
+                  <span className="text-muted-foreground">{t("agent.bootTime")}</span>
+                  <span>{bootTime}</span>
+                </>
+              )}
+              <span className="text-muted-foreground">{t("agent.lastReport")}</span>
+              <span>{lastReport}</span>
+            </TooltipContent>
+          </Tooltip>
+        </footer>
       </div>
     </article>
   );

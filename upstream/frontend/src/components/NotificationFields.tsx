@@ -1,4 +1,5 @@
 import ReminderScheduleFields from "./ReminderScheduleFields";
+import { trafficLevels } from "../../../shared/traffic";
 import { useTranslation } from "react-i18next";
 import type { AgentRules, ItemNotifications, MonitorRules } from "../../../shared/notifications";
 import ChannelSelector from "./ChannelSelector";
@@ -64,6 +65,16 @@ export default function NotificationFields({ value, channels, onChange }: Notifi
               </div>
             );
           })}
+          <label className="flex min-h-8 items-center justify-between gap-3">
+            <span>{t("traffic.alert")}</span>
+            <span className="flex shrink-0 items-center gap-3">
+              {value.onTrafficThreshold && <span className="text-xs tabular-nums text-muted-foreground">
+                {trafficLevels.join("% · ")}%
+              </span>}
+              <Switch checked={value.onTrafficThreshold}
+                onCheckedChange={onTrafficThreshold => onChange({ ...value, onTrafficThreshold })} />
+            </span>
+          </label>
         </div>
       )}
       {host && (

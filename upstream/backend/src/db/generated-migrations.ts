@@ -391,5 +391,17 @@ WHERE NOT EXISTS (SELECT 1 FROM notification_templates WHERE created_by = u.id A
     name: "0016_notification_template_custom.sql",
     sql: `-- 先保护所有已有文案，再由迁移器和旧备份恢复流程共用的回填逻辑识别内置模板。
 ALTER TABLE notification_templates ADD COLUMN is_custom INTEGER NOT NULL DEFAULT 1 CHECK (is_custom IN (0, 1));`
+  },
+  {
+    name: "0017_agent_traffic.sql",
+    sql: `ALTER TABLE agents ADD COLUMN traffic text;
+--> statement-breakpoint
+ALTER TABLE notification_settings ADD COLUMN on_traffic_threshold integer DEFAULT 1 NOT NULL;`
+  },
+  {
+    name: "0018_agent_uptime.sql",
+    sql: `ALTER TABLE agents ADD COLUMN boot_time integer;
+--> statement-breakpoint
+ALTER TABLE agents ADD COLUMN uptime integer;`
   }
 ];

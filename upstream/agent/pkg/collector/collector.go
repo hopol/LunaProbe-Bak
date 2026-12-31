@@ -48,6 +48,8 @@ func (c *DefaultCollector) Collect(ctx context.Context) (*model.SystemInfo, erro
 		return nil, fmt.Errorf("获取主机信息失败: %w", err)
 	}
 	info.Hostname = hostInfo.Hostname
+	info.BootTime = hostInfo.BootTime
+	info.Uptime = hostInfo.Uptime
 	info.Platform = hostInfo.Platform
 	info.OS = hostInfo.OS
 	// 设置操作系统版本，格式化为更有意义的信息

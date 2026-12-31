@@ -15,7 +15,14 @@ export interface AgentGeography {
  * 客户端相关类型定义
  */
 
-export interface Agent extends AgentGeography {
+export interface AgentTiming {
+  updated_at: string;
+  boot_time?: number | null;
+  uptime?: number | null;
+}
+
+export interface Agent extends AgentGeography, AgentTiming {
+  traffic?: import("../../../shared/traffic").TrafficSummary | null;
   renewal?: import("../../../shared/renewal").Renewal | null;
   id: number;
   status_changed_at?: string | null;
@@ -32,14 +39,14 @@ export interface Agent extends AgentGeography {
   version?: string;
   os?: string;
   created_at: string;
-  updated_at: string;
   remark?: string;
   group_name?: string | null;
   sort_order: number;
   metrics?: MetricHistory[];
 }
 
-export interface AgentWithLatestMetrics extends AgentGeography {
+export interface AgentWithLatestMetrics extends AgentGeography, AgentTiming {
+  traffic?: import("../../../shared/traffic").TrafficSummary | null;
   renewal?: import("../../../shared/renewal").Renewal | null;
   id: number;
   name: string;
@@ -55,7 +62,6 @@ export interface AgentWithLatestMetrics extends AgentGeography {
   version?: string;
   os?: string;
   created_at: string;
-  updated_at: string;
   remark?: string;
   group_name?: string | null;
   sort_order: number;

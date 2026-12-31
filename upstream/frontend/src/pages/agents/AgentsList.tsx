@@ -55,6 +55,7 @@ import {
 } from "@/components/ui";
 import { PagePending } from "@/components/PageOutlet";
 import AgentStatusBar from "../../components/AgentStatusBar";
+import { formatTraffic } from "../../../../shared/traffic";
 import {
   deleteAgent,
   getAgentsWithMetrics,
@@ -423,6 +424,7 @@ export default function AgentsList() {
           <TableCell>{t("agents.table.host")}</TableCell>
           <TableCell>{t("agents.table.ip")}</TableCell>
           <TableCell>{t("agents.table.status")}</TableCell>
+          <TableCell>{t("traffic.title")}</TableCell>
           {hasRenewals && <TableCell>{t("renewal.due")}</TableCell>}
           <TableCell>{t("agents.table.os")}</TableCell>
           <TableCell>{t("agents.table.version")}</TableCell>
@@ -442,6 +444,10 @@ export default function AgentsList() {
               <Badge color={statusColors[agentState(agent)]}>
                 {t("agent.status." + agentState(agent))}
               </Badge>
+            </TableCell>
+            <TableCell className="whitespace-nowrap tabular-nums">
+              {agent.traffic ? formatTraffic(agent.traffic.current.used) : "—"}
+              {agent.traffic?.current.quota && " / " + formatTraffic(agent.traffic.current.quota)}
             </TableCell>
             {hasRenewals && <TableCell>{agent.renewal ? <RenewalLine info={agent.renewal} /> : "—"}</TableCell>}
             <TableCell>{agent.os || t("common.notFound")}</TableCell>

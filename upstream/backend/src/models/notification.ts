@@ -30,6 +30,7 @@ export interface NotificationTemplate {
 
 // 统一通知设置类型定义
 export interface NotificationSettings {
+  on_traffic_threshold?: boolean;
   renewal_reminder?: ReminderRule | null;
   id: number;
   user_id: number;
@@ -114,6 +115,7 @@ export function agentRules(row?: NotificationSettings | null): AgentRules {
     onMemoryThreshold: !!row?.on_memory_threshold,
     memoryThreshold: row?.memory_threshold ?? 85,
     onDiskThreshold: !!row?.on_disk_threshold,
+    onTrafficThreshold: !!(row?.on_traffic_threshold ?? true),
     diskThreshold: row?.disk_threshold ?? 90,
   };
 }

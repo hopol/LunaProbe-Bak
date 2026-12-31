@@ -16,6 +16,8 @@ import CountryFlag from "@/components/CountryFlag";
 import type { AgentLocation } from "../../types/agents";
 import type { Renewal } from "@/lib/renewal";
 import RenewalFields from "./RenewalFields";
+import TrafficFields from "./TrafficFields";
+import type { TrafficPlan, TrafficSummary } from "../../../../shared/traffic";
 
 const EditAgent = () => {
   const navigate = useNavigate();
@@ -48,6 +50,8 @@ const EditAgent = () => {
   const [manual, setManual] = useState(false);
   const [renewal, setRenewal] = useState<Renewal | null>(null);
   const [renewalChanged, setRenewalChanged] = useState(false);
+  const [meter, setMeter] = useState<TrafficSummary | null>(null);
+  const [traffic, setTraffic] = useState<{ plan: TrafficPlan; used?: number }>();
   const [detected, setDetected] = useState<AgentLocation | null>(null);
   const [geo, setGeo] = useState({ country: "", city: "", latitude: "", longitude: "" });
   const countries = React.useMemo(() => Object.keys(centers)
@@ -72,6 +76,8 @@ const EditAgent = () => {
       setDetected(agent.geo_auto ?? null);
       setRenewal(agent.renewal ?? null);
       setRenewalChanged(false);
+      setMeter(agent.traffic ?? null);
+      setTraffic(undefined);
       setManual(!!agent.geo_override);
       const point = agent.geo_override ?? agent.geo_auto;
       setGeo({
@@ -114,6 +120,7 @@ const EditAgent = () => {
 
     const payload = {
       notification,
+      traffic,
       ...(renewalChanged && {
         renewal: renewal && (renewal.due || renewal.provider.trim() || renewal.amount !== null || renewal.months || renewal.auto)
           ? renewal : null,
@@ -245,6 +252,7 @@ const EditAgent = () => {
               </fieldset>
 
               <RenewalFields key={id} value={renewal} onChange={changeRenewal} />
+              <TrafficFields key={"traffic-" + id} meter={meter} value={traffic} onChange={setTraffic} />
               <ItemNotificationFields key={"notifications-" + id} type="agent" id={Number(id)} onChange={setNotification} />
               <Flex justify="end" mt="4" gap="2">
                 <Button

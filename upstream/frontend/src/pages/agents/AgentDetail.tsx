@@ -16,10 +16,12 @@ import {
 } from "@radix-ui/react-icons";
 import { getAgent, deleteAgent, getAgentMetrics } from "../../api/agents";
 import { locationOf, locationText } from "@/lib/location";
+import { agentTimes } from "@/lib/uptime";
 import { Agent } from "../../types/agents";
 import { useTranslation } from "react-i18next";
 import AgentCard from "../../components/AgentCard";
 import RenewalLine from "@/components/RenewalLine";
+import TrafficUsage from "@/components/TrafficUsage";
 import { toast } from "sonner"; // Added
 
 // 定义客户端状态颜色映射
@@ -79,38 +81,6 @@ const AgentDetail = () => {
 
   const handleRefresh = () => {
     fetchAgentData();
-  };
-
-  const formatUptime = (agent: Agent) => {
-    // 如果有最后活动时间，计算从创建到最后活动的时间差
-    if (agent.updated_at) {
-      const lastSeenDate = new Date(agent.updated_at);
-      const createdDate = new Date(agent.created_at);
-      const diffMs = lastSeenDate.getTime() - createdDate.getTime();
-
-      // 转换为天、小时、分钟
-      const diffSec = Math.floor(diffMs / 1000);
-      const days = Math.floor(diffSec / 86400);
-      const hours = Math.floor((diffSec % 86400) / 3600);
-      const minutes = Math.floor((diffSec % 3600) / 60);
-
-      let result = "";
-      if (days > 0) result += `${days}天 `;
-      if (hours > 0 || days > 0) result += `${hours}小时 `;
-      result += `${minutes}分钟`;
-
-      return result;
-    }
-
-    // 如果没有活动时间记录，显示0小时
-    return "0小时";
-  };
-
-  // 使用agent.updated_at代替last_seen作为上次活动时间
-  const formatDateTime = (dateTimeStr: string) => {
-    if (!dateTimeStr) return t("common.notFound");
-    const date = new Date(dateTimeStr);
-    return date.toLocaleString();
   };
 
   const handleDelete = async () => {
@@ -178,6 +148,7 @@ const AgentDetail = () => {
   } catch {
     // Older agents may send a single address as plain text.
   }
+  const { bootTime, uptime, lastReport } = agentTimes(agent, i18n.language);
   const details = [
     [t("geo.location"), locationText(locationOf(agent), i18n.language) || t("geo.unknown")],
     [t("geo.ip"), agent.geo_auto?.ip],
@@ -185,8 +156,9 @@ const AgentDetail = () => {
     [t("agent.os"), agent.os],
     [t("agent.hostname"), agent.hostname],
     [t("agent.version"), agent.version],
-    [t("agent.uptime"), formatUptime(agent)],
-    [t("agent.lastUpdated"), formatDateTime(agent.updated_at)],
+    [t("agent.bootTime"), bootTime],
+    [t("agent.uptime"), uptime],
+    [t("agent.lastReport"), lastReport],
     [t("agent.remark"), agent.remark],
   ];
 
@@ -243,6 +215,9 @@ const AgentDetail = () => {
                 </div>
               ))}
             </dl>
+            {agent.traffic && <div className="mt-5 border-t pt-4">
+              <TrafficUsage key={agent.id} agentId={agent.id} meter={agent.traffic} total={agent.traffic.total} detail />
+            </div>}
             {agent.renewal && (
               <div className="mt-5 grid min-w-0 gap-2 border-t pt-4">
                 <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">

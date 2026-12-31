@@ -2,6 +2,7 @@ import { migrateNotificationTemplates } from "../db/migrateNotificationTemplates
 import { automaticLocation, manualLocation } from "../utils/location";
 import { renewalSchema, reminderSchema } from "../models/renewal";
 import { subscriptionSchema } from "../models/subscription";
+import { trafficSchema } from "../models/traffic";
 import { subscriptionTemplate } from "../../../shared/subscriptions";
 import { getTableName } from "drizzle-orm";
 import * as schema from "../db/schema";
@@ -129,6 +130,18 @@ export async function validateSnapshot(db: D1Database, snapshot: Snapshot) {
   }
   // 0010 以前的备份没有定位字段，部分旧实例也没有备注。只补这些可空列。
   const agentFields = snapshot.columns.agents;
+  // 0017 之前没有流量计量数据；恢复后用第一次采样建立基线。
+  if (agentFields && !agentFields.includes("traffic")) {
+    agentFields.push("traffic");
+    agentFields.sort();
+    for (const row of snapshot.data.agents) row.traffic = null;
+  }
+  const ruleFields = snapshot.columns.notification_settings;
+  if (ruleFields && !ruleFields.includes("on_traffic_threshold")) {
+    ruleFields.push("on_traffic_threshold");
+    ruleFields.sort();
+    for (const row of snapshot.data.notification_settings) row.on_traffic_threshold = 1;
+  }
   if (agentFields && snapshot.data.agents && !agentFields.includes("geo_auto") && !agentFields.includes("geo_override")) {
     for (const field of ["geo_auto", "geo_override", "remark"]) {
       if (agentFields.includes(field)) continue;
@@ -142,6 +155,15 @@ export async function validateSnapshot(db: D1Database, snapshot: Snapshot) {
     agentFields.push("status_changed_at");
     agentFields.sort();
     for (const row of snapshot.data.agents) row.status_changed_at = null;
+  }
+  // 0018 之前没有系统开机时间和运行时长，等待新版 Agent 再次上报。
+  if (agentFields && !agentFields.includes("boot_time") && !agentFields.includes("uptime")) {
+    agentFields.push("boot_time", "uptime");
+    agentFields.sort();
+    for (const row of snapshot.data.agents) {
+      row.boot_time = null;
+      row.uptime = null;
+    }
   }
   // 0011 补齐部分旧库缺少的监控列，并为原有站点保留默认排序。
   const monitorFields = snapshot.columns.monitors;
@@ -174,6 +196,11 @@ export async function validateSnapshot(db: D1Database, snapshot: Snapshot) {
     }
   }
   for (const agent of snapshot.data.agents) {
+    try {
+      if (agent.traffic !== null) trafficSchema.parse(JSON.parse(String(agent.traffic)));
+    } catch {
+      throw new InvalidBackup("主机流量数据无效");
+    }
     try {
       if (agent.geo_auto !== null) automaticLocation.parse(JSON.parse(String(agent.geo_auto)));
       if (agent.geo_override !== null) manualLocation.parse(JSON.parse(String(agent.geo_override)));

@@ -1,4 +1,5 @@
 import { Agent, Metrics } from "../models/agent";
+import { trafficSummary, recordTraffic, type TrafficMeter, type TrafficSample } from "../models/traffic";
 import { agents, agentMetrics24h, statusPageConfig, statusPageAgents } from "../db/schema";
 import { db } from "../config";
 import { getTableColumns, asc, desc, eq, inArray, and, sql, or } from "drizzle-orm";
@@ -25,13 +26,14 @@ export async function getPublicAgents(configId: number, userId: number) {
 
 // 获取所有客户端
 export async function getAllAgents(userId: number, withMetrics = false) {
-  const { token, ...fields } = getTableColumns(agents);
+  const { token, traffic, ...fields } = getTableColumns(agents);
   if (withMetrics) {
-    return db.select({ ...fields, metrics: agentMetrics24h })
+    const rows = await db.select({ ...fields, traffic, metrics: agentMetrics24h })
       .from(agents)
       .leftJoin(agentMetrics24h, latestMetric)
       .where(eq(agents.created_by, userId))
       .orderBy(asc(agents.group_name), asc(agents.sort_order), desc(agents.created_at));
+    return rows.map((row: Omit<Agent, "token">) => ({ ...row, traffic: trafficSummary(row.traffic) }));
   }
   return await db
     .select(fields)
@@ -141,24 +143,54 @@ export async function createAgent(
 
 const isOffline = inArray(agents.status, ["inactive", "offline"]);
 
+const trafficRevision = sql<string | null>`json_extract(${agents.traffic}, '$.revision')`;
+
 // 后台编辑和 Agent 上报各自只写入负责的列，避免上报覆盖手工位置。
-function buildAgentUpdate(id: number, changes: Partial<typeof agents.$inferInsert>) {
+function buildAgentUpdate(id: number, changes: Partial<typeof agents.$inferInsert>, previous?: TrafficMeter | null) {
   const now = new Date().toISOString();
   // 连续心跳和资料修改不改变恢复时间。
   const recoveredAt = changes.status === "active"
     ? sql`CASE WHEN ${isOffline} THEN ${now} ELSE ${agents.status_changed_at} END`
     : undefined;
+  // 心跳、告警和人工校准可能并发。只用相同版本的基线更新流量，冲突时单独重算。
+  const traffic = changes.traffic
+    ? sql`CASE WHEN ${trafficRevision} IS ${previous?.revision ?? null}
+        THEN ${JSON.stringify(changes.traffic)} ELSE ${agents.traffic} END`
+    : undefined;
   return db.update(agents)
-    .set({ ...changes, updated_at: changes.status === "active" ? now : undefined, status_changed_at: recoveredAt })
+    .set({ ...changes, traffic, updated_at: changes.status === "active" ? now : undefined, status_changed_at: recoveredAt })
     .where(eq(agents.id, id));
 }
 
-export async function updateAgent(id: number, changes: Partial<typeof agents.$inferInsert>, statements: unknown[] = []) {
+async function retryTraffic(id: number, compute: (state: TrafficMeter | null) => TrafficMeter | null) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const [row] = await db.select({ traffic: agents.traffic }).from(agents).where(eq(agents.id, id));
+    if (!row) return null;
+    const traffic = compute(row.traffic);
+    if (!traffic) return null;
+    const [saved] = await db.update(agents).set({ traffic })
+      .where(and(eq(agents.id, id), sql`${trafficRevision} IS ${row.traffic?.revision ?? null}`))
+      .returning({ id: agents.id });
+    if (saved) return traffic;
+  }
+  throw new Error("流量数据已变更，请重试");
+}
+
+export async function updateAgent(
+  id: number,
+  changes: Partial<typeof agents.$inferInsert>,
+  statements: unknown[] = [],
+  edit?: { previous: TrafficMeter | null; apply: (state: TrafficMeter | null) => TrafficMeter },
+) {
   try {
+    if (edit) changes.traffic = edit.apply(edit.previous);
     const update = Object.keys(changes).length
-      ? buildAgentUpdate(id, changes).returning()
+      ? buildAgentUpdate(id, changes, edit?.previous).returning()
       : db.select().from(agents).where(eq(agents.id, id));
     const updatedAgent = statements.length ? (await db.batch([update, ...statements]))[0] : await update;
+    if (edit && updatedAgent[0] && updatedAgent[0].traffic?.revision !== changes.traffic?.revision) {
+      updatedAgent[0].traffic = await retryTraffic(id, edit.apply);
+    }
     return updatedAgent[0];
   } catch (error) {
     console.error("更新客户端失败:", error);
@@ -239,16 +271,43 @@ export async function setAgentInactive(id: number, lastUpdate: string) {
 export async function recordAgentReport(
   id: number,
   info: Partial<typeof agents.$inferInsert>,
-  metrics: Metrics[]
+  metrics: Metrics[],
+  previousTraffic: TrafficMeter | null,
+  samples: TrafficSample[]
 ) {
+  const now = Date.now();
+  const compute = (state: TrafficMeter | null) => recordTraffic(state, samples, now);
+  let traffic = compute(previousTraffic);
   // 同一事务读取上次状态和磁盘数据，避免并发心跳重复触发上线或磁盘超限。
-  const [[previous]] = await db.batch([
+  const [[previous], [saved]] = await db.batch([
     db.select({ offline: isOffline, disks: agentMetrics24h.disk_metrics })
       .from(agents).leftJoin(agentMetrics24h, latestMetric).where(eq(agents.id, id)),
-    buildAgentUpdate(id, { ...info, status: "active" }),
+    buildAgentUpdate(id, { ...info, status: "active", traffic }, previousTraffic)
+      .returning({ revision: trafficRevision }),
     ...metrics.map((metric) => db.insert(agentMetrics24h).values(metric)),
   ]);
-  return { recovered: !!previous?.offline, previousDisks: previous?.disks as string | null };
+  if (traffic && saved?.revision !== traffic.revision) traffic = await retryTraffic(id, compute);
+  return { recovered: !!previous?.offline, previousDisks: previous?.disks as string | null, traffic };
+}
+
+export async function claimTrafficAlert(id: number, meter: TrafficMeter, level: number) {
+  const [saved] = await db.update(agents)
+    .set({ traffic: sql`json_set(json_remove(${agents.traffic}, '$.retry'),
+      '$.notified', ${level}, '$.revision', ${crypto.randomUUID()})` })
+    .where(and(eq(agents.id, id), eq(trafficRevision, meter.revision)))
+    .returning({ id: agents.id });
+  return !!saved;
+}
+
+// 仅在所有渠道都失败时释放档位；避免覆盖已进入的新账期或更高档位。
+export async function retryTrafficAlertLater(id: number, meter: TrafficMeter, level: number) {
+  const after = Date.now() + 15 * 60_000;
+  await db.update(agents)
+    .set({ traffic: sql`json_set(${agents.traffic}, '$.revision', ${crypto.randomUUID()},
+      '$.notified', ${meter.notified}, '$.retry', json_object('level', ${level}, 'after', ${after}))` })
+    .where(and(eq(agents.id, id),
+      sql`json_extract(${agents.traffic}, '$.current.start') = ${meter.current.start}`,
+      sql`json_extract(${agents.traffic}, '$.notified') = ${level}`));
 }
 
 function readableAgentMetrics(agentId: number, userId?: number) {

@@ -1,4 +1,7 @@
 import { diskCapacity } from "../../../shared/disk";
+import { formatTraffic } from "../../../shared/traffic";
+import { trafficLevel, type TrafficMeter } from "../models/traffic";
+import { claimTrafficAlert, retryTrafficAlertLater } from "../repositories/agent";
 // 定期检查客户端状态的任务
 import {
   getActiveAgents,
@@ -95,6 +98,7 @@ export async function handleAgentThresholdNotification(
   memory: number,
   disks: string,
   previousDisks: string | null,
+  traffic: TrafficMeter | null,
 ) {
   try {
     const row = await effectiveSettings(agent.created_by, "agent", agent.id);
@@ -110,14 +114,28 @@ export async function handleAgentThresholdNotification(
       { name: "内存", value: memory, enabled: rules.onMemoryThreshold, threshold: rules.memoryThreshold },
       { name: "磁盘总", value: disk ?? NaN, enabled: diskCrossed, threshold: rules.diskThreshold },
     ].filter(metric => metric.enabled && Number.isFinite(metric.value) && metric.value >= metric.threshold);
-    if (!exceeded.length) return;
-
-    const details = exceeded.map(metric =>
+    const lines = exceeded.map(metric =>
       `${metric.name}使用率：${metric.value.toFixed(1)}%（阈值 ${metric.threshold}%）`
-    ).join("\n");
+    );
+    const events = exceeded.length ? [exceeded.map(metric => metric.name).join("、") + "使用率告警"] : [];
+    let claimedLevel = 0;
+    if (rules.onTrafficThreshold && traffic?.current.quota) {
+      const level = trafficLevel(traffic.current);
+      const coolingDown = traffic.retry?.level === level && Date.now() < traffic.retry.after;
+      // 同次上报跨过多档只提示最高档，已经提醒过的档位在本周期内不再发送。
+      if (!coolingDown && level > traffic.notified && await claimTrafficAlert(agent.id, traffic, level)) {
+        claimedLevel = level;
+        const { used, quota, end } = traffic.current;
+        events.push("月流量达到 " + level + "%");
+        lines.push(`本期流量：${formatTraffic(used)} / ${formatTraffic(quota)}（${(used / quota * 100).toFixed(1)}%）`,
+          `重置时间：${end} 00:00（UTC+8）`);
+      }
+    }
+    if (!events.length) return;
+    const details = lines.join("\n");
     const variables = {
       name: agent.name,
-      status: exceeded.map(metric => metric.name).join("、") + "使用率告警",
+      status: events.join(" · "),
       previous_status: "normal",
       time: new Date().toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" }),
       hostname: agent.hostname || "未知",
@@ -126,7 +144,10 @@ export async function handleAgentThresholdNotification(
       error: details,
       details,
     };
-    await sendNotification("agent", agent.id, variables, rules.channels, agent.created_by);
+    const result = await sendNotification("agent", agent.id, variables, rules.channels, agent.created_by);
+    if (!result.success && claimedLevel && traffic) {
+      await retryTrafficAlertLater(agent.id, traffic, claimedLevel);
+    }
   } catch (error) {
     console.error("处理客户端阈值通知失败", agent.id, error);
   }
